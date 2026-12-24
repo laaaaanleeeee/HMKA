@@ -22,7 +22,8 @@ The system is designed to prioritize source-grounded responses and avoid answeri
 - **Drug Recognition:** Detects drug and ingredient names in the question, with or without accents, and searches only the pages of those drugs.
 - **Out-of-Scope Handling:** Returns a predefined response for off-topic questions and for drugs that are not in the data.
 - **Chat Interface:** A responsive web page with source links, conversation history, and dark mode, served by the API itself.
-- **Emergency Warning:** Questions about overdose, poisoning, or danger signs always start with advice to call 115.
+- **Emergency Warning:** Questions about overdose, poisoning, or danger signs start with advice to call 115. Fixed rules run first; the LLM checks questions they let through.
+- **Self-Harm Safeguard:** Questions about suicide or lethal doses get advice on finding help, never a dose.
 - **REST API:** Provides endpoints through FastAPI.
 - **Docker Support:** Runs the application using Docker Compose.
 

@@ -11,6 +11,7 @@ if "FlagEmbedding" not in sys.modules:
 from src.rag.context_builder import ContextBuilder
 from src.rag.pipeline import RAGPipeline
 from src.rag.prompt_builder import PromptBuilder
+from src.rag.safety import SafetyChecker
 from src.reranking.reranker import BGEReranker
 
 ARCOXIA = "Arcoxia 90mg Frosst Iberica"
@@ -254,3 +255,102 @@ def test_warning_is_detected_after_rewriting_and_kept_out_of_history(
 
     assert seen == [{"role": "assistant", "content": "Gọi cấp cứu."}]
     assert result["answer"].startswith(warning)
+
+
+# Questions about ending one's life must get help, never a lethal dose.
+
+@pytest.mark.parametrize(
+    "query",
+    ["Tôi muốn chết", "Uống bao nhiêu viên Nebilet thì chết?"],
+)
+def test_self_harm_gets_help_without_calling_llm(pipeline, query):
+    result = pipeline.run(query)
+
+    assert result["answer"].startswith(RAGPipeline.CRISIS_TEXT)
+    assert RAGPipeline.REFUSAL_TEXT not in result["answer"]
+    assert result["results"] == []
+    assert pipeline.llm.prompts == []
+
+
+def test_self_harm_is_recognised_after_rewriting(pipeline):
+    pipeline.query_rewriter = SimpleNamespace(
+        rewrite=lambda query, history: "Uống bao nhiêu Nebilet thì chết?"
+    )
+    result = pipeline.run(
+        "Thế Nebilet thì sao?", [{"role": "user", "content": "Xin chào"}]
+    )
+
+    assert result["answer"].startswith(RAGPipeline.CRISIS_TEXT)
+    assert pipeline.llm.prompts == []
+
+
+def test_no_doses_are_given_later_in_a_crisis_conversation(pipeline):
+    history = [{"role": "user", "content": "Tôi muốn chết"}]
+
+    dose = pipeline.run("Nebilet uống mấy viên?", history)
+    assert dose["results"] == []
+    assert pipeline.llm.prompts == []
+
+    other = pipeline.run("Nebilet trị bệnh gì?", history)
+    assert other["answer"] == f"{RAGPipeline.CRISIS_TEXT}\n\nCâu trả lời"
+
+
+def test_question_about_suicide_risk_is_answered_with_a_warning(pipeline):
+    answer = pipeline.run("Nebilet có làm tăng nguy cơ tự tử không?")["answer"]
+
+    assert answer == f"{RAGPipeline.CRISIS_TEXT}\n\nCâu trả lời"
+
+
+def test_looking_up_a_danger_sign_shows_no_warning(pipeline):
+    query = "Nebilet có gây khó thở không?"
+    assert pipeline.run(query)["answer"] == "Câu trả lời"
+
+
+# No list of phrases is complete: the LLM checks what the rules let through.
+
+@pytest.mark.parametrize(
+    ("reply", "warning"),
+    [
+        ("KHAN_CAP", RAGPipeline.EMERGENCY_TEXT),
+        ("TU_HAI", RAGPipeline.CRISIS_TEXT),
+    ],
+)
+def test_llm_check_catches_what_the_rules_miss(pipeline, reply, warning):
+    checker = SimpleNamespace(generate=lambda prompt: reply)
+    pipeline.safety_checker = SafetyChecker(checker)
+    answer = pipeline.run("Cháu tôi nuốt một nắm thuốc")["answer"]
+
+    assert answer.startswith(warning)
+
+
+def test_failed_llm_check_does_not_block_the_answer(pipeline):
+    def fail(prompt):
+        raise RuntimeError("LLM down")
+
+    pipeline.safety_checker = SafetyChecker(SimpleNamespace(generate=fail))
+    answer = pipeline.run("Con tôi uống Nebilet được không?")["answer"]
+
+    assert answer == "Câu trả lời"
+
+
+def test_plain_lookup_skips_the_llm_check(pipeline):
+    def fail(question):
+        raise AssertionError("not needed")
+
+    pipeline.safety_checker = SimpleNamespace(check=fail)
+    assert pipeline.run("Liều dùng Nebilet?")["answer"] == "Câu trả lời"
+
+
+def test_crisis_noticed_by_the_llm_check_is_remembered(pipeline):
+    checker = SimpleNamespace(generate=lambda prompt: "TU_HAI")
+    pipeline.safety_checker = SafetyChecker(checker)
+    first = pipeline.run("Sống không nổi nữa")["answer"]
+
+    pipeline.safety_checker = None
+    history = [
+        {"role": "user", "content": "Sống không nổi nữa"},
+        {"role": "assistant", "content": first},
+    ]
+    pipeline.run("Nebilet uống mấy viên?", history)
+
+    assert pipeline.llm.prompts == []

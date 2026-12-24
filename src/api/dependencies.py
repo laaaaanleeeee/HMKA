@@ -10,6 +10,7 @@ from src.rag.prompt_builder import PromptBuilder
 from src.rag.llm import ChatLLM
 from src.rag.pipeline import RAGPipeline
 from src.rag.query_rewriter import QueryRewriter
+from src.rag.safety import SafetyChecker
 
 
 def create_rag_pipeline() -> RAGPipeline:
@@ -59,6 +60,7 @@ def create_rag_pipeline() -> RAGPipeline:
         prompt_builder=prompt_builder,
         llm=llm,
         query_rewriter=query_rewriter,
+        safety_checker=SafetyChecker(llm),
         candidate_k=50,
         top_k=5,
     )
