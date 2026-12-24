@@ -11,11 +11,6 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 
 INGREDIENT_SECTION = "Thành phần hoạt chất"
-SUMMARY_SECTION = "Thông tin nhanh"
-
-# The source website shows this HIV drug as the ingredient of a few unrelated
-# products, such as Piascledine. Trust it only if the summary agrees.
-DEFAULT_INGREDIENT = ("abacavir",)
 
 # A word found in the pages of this many drugs is ordinary vocabulary
 # ("siro", "kali"), not a brand name.
@@ -110,11 +105,6 @@ class DrugCatalog:
         self.compositions: dict[str, list[str]] = defaultdict(list)
 
         drugs_by_word = defaultdict(set)
-        summaries = {
-            metadata["drug_id"]: text
-            for text, metadata in zip(documents, metadatas)
-            if metadata["section"] == SUMMARY_SECTION
-        }
 
         for text, metadata in zip(documents, metadatas):
             drug_id = metadata["drug_id"]
@@ -124,9 +114,7 @@ class DrugCatalog:
                 drugs_by_word[token].add(drug_id)
 
             if metadata["section"] == INGREDIENT_SECTION:
-                self._add_ingredients(
-                    drug_id, text, summaries.get(drug_id, "")
-                )
+                self._add_ingredients(drug_id, text)
 
         self.common_words = {
             word
@@ -154,9 +142,7 @@ class DrugCatalog:
             for key in self._brand_keys(tokens):
                 self.brands[key].add(drug_id)
 
-    def _add_ingredients(
-        self, drug_id: str, text: str, summary: str
-    ) -> None:
+    def _add_ingredients(self, drug_id: str, text: str) -> None:
         for name, amount in re.findall(
             r"^\| (.+?) \| (.*?) *\|$", text, re.MULTILINE
         ):
@@ -165,9 +151,6 @@ class DrugCatalog:
             key = tuple(tokenize(name))
 
             if name == "Tên hoạt chất" or not key:
-                continue
-
-            if key == DEFAULT_INGREDIENT and key[0] not in tokenize(summary):
                 continue
 
             has_amount = any(char.isdigit() for char in amount)

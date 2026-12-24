@@ -128,28 +128,3 @@ def test_composition_lists_every_ingredient_with_its_amount():
         "Enalapril (10mg)",
         "Hydrochlorothiazide",
     ]
-
-
-@pytest.mark.parametrize(
-    ("summary", "expected"),
-    [
-        ("Thành phần\n\nDầu quả bơ và dầu đậu nành", []),
-        ("Thành phần\n\nAbacavir sulfate 300mg", ["Abacavir"]),
-    ],
-)
-def test_wrong_default_ingredient_of_the_website_is_ignored(summary, expected):
-    sections = {
-        "Thành phần hoạt chất": "| Tên hoạt chất | Hàm lượng |\n| Abacavir | - |",
-        "Thông tin nhanh": summary,
-    }
-    catalog = DrugCatalog(
-        documents=list(sections.values()),
-        metadatas=[
-            {"drug_id": "x", "drug_name": "Piascledine", "section": section}
-            for section in sections
-        ],
-    )
-    assert catalog.compositions.get("x", []) == expected
-    assert bool(catalog.match("Thuốc nào chứa abacavir?").groups) is bool(
-        expected
-    )

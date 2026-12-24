@@ -18,6 +18,13 @@ SKIP_SECTIONS = {
     "Mục lục",
 }
 
+SUMMARY_SECTION = "Thông tin nhanh"
+INGREDIENT_SECTION = "Thành phần hoạt chất"
+
+# The website shows this HIV drug as the ingredient of a few unrelated
+# products, such as Piascledine (avocado and soybean oil).
+DEFAULT_INGREDIENT = "abacavir"
+
 HEADING_PATTERN = re.compile(r"^(#{1,6})\s+(.+?)\s*$")
 
 # Bold labels such as "**Quá liều**" act as subheadings inside a section.
@@ -80,6 +87,28 @@ def split_by_sections(text: str) -> list[tuple[str, str]]:
     return sections
 
 
+def drop_wrong_ingredient(
+    sections: list[tuple[str, str]],
+) -> list[tuple[str, str]]:
+    """Remove the default ingredient unless the drug's summary confirms it."""
+    summary = " ".join(
+        content for name, content in sections if name == SUMMARY_SECTION
+    )
+
+    if DEFAULT_INGREDIENT in summary.casefold():
+        return sections
+
+    return [
+        (name, content)
+        for name, content in sections
+        if DEFAULT_INGREDIENT not in name.casefold()
+        and not (
+            name == INGREDIENT_SECTION
+            and DEFAULT_INGREDIENT in content.casefold()
+        )
+    ]
+
+
 def split_text(text: str, limit: int = CHUNK_SIZE) -> list[str]:
     """Split text into chunks of at most `limit` characters."""
 
@@ -118,7 +147,7 @@ def build_chunks(text: str, drug_id: str, source_url: str) -> list[dict]:
     seen_contents = set()
     next_index = {}
 
-    for section, content in split_by_sections(text):
+    for section, content in drop_wrong_ingredient(split_by_sections(text)):
         for part in split_text(content):
             # Pages often repeat a long text under a second heading, such as
             # "Chỉ định" and "Công dụng ...". Keep the first copy only.
