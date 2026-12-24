@@ -3,6 +3,7 @@ import re
 import unicodedata
 
 from src.rag import safety
+from src.rag.small_talk import reply_to_small_talk
 from src.retrieval.drug_catalog import DrugCatalog, strip_accents, tokenize
 
 logger = logging.getLogger(__name__)
@@ -73,6 +74,16 @@ class RAGPipeline:
             "tương tác thuốc",
             "tương tác",
         ),
+        "caution": (
+            "thận trọng",
+            "lưu ý",
+            "chú ý",
+        ),
+        # Shows the drug class, e.g. that Voltaren is an NSAID.
+        "overview": (
+            "thông tin nhanh",
+            "thành phần hoạt chất",
+        ),
     }
 
     # Longer phrases come first: "quá liều" before "liều" and
@@ -132,6 +143,102 @@ class RAGPipeline:
             ),
         ),
     )
+
+    COMBINATION_KEYWORDS = (
+        "tương tác",
+        "uống chung",
+        "dùng chung",
+        "sử dụng chung",
+        "chung với",
+        "uống cùng",
+        "dùng cùng",
+        "sử dụng cùng",
+        "cùng với",
+        "cùng lúc",
+        "đồng thời",
+        "uống với",
+        "dùng với",
+        "uống thêm",
+        "dùng thêm",
+        "kết hợp",
+        "phối hợp",
+        "được không",
+        "có sao không",
+        "an toàn không",
+    )
+
+    # A warning about using two drugs together is often found under "Thận
+    # trọng" or "Chống chỉ định" instead of "Tương tác thuốc".
+    COMBINATION_TOPICS = (
+        "interaction",
+        "contraindication",
+        "caution",
+        "overview",
+    )
+
+    COMPARISON_KEYWORDS = (
+        "so sánh",
+        "khác gì",
+        "khác nhau",
+        "khác biệt",
+        "giống nhau",
+        "tốt hơn",
+        "mạnh hơn",
+        "hiệu quả hơn",
+        "an toàn hơn",
+    )
+
+    COMPARISON_TOPICS = (
+        "overview",
+        "indication",
+        "contraindication",
+        "dosage",
+        "side_effect",
+        "interaction",
+    )
+
+    LIST_KEYWORDS = (
+        "thuốc nào",
+        "các thuốc",
+        "những thuốc",
+        "loại nào",
+        "các loại",
+        "những loại",
+        "liệt kê",
+        "danh sách",
+    )
+
+    CONTAIN_KEYWORDS = (
+        "chứa",
+        "hoạt chất",
+        "thành phần",
+        "thuốc nào có",
+        "loại nào",
+        "các loại",
+        "những loại",
+    )
+
+    # "Thuốc nào gây buồn ngủ?" is not answered by what drugs are used for.
+    NOT_ABOUT_USE_KEYWORDS = (
+        "gây",
+        "làm",
+        "của",
+        "chứa",
+        "an toàn",
+        "tránh",
+        "kiêng",
+        "không được",
+        "ảnh hưởng",
+    )
+
+    LIST_NOTE = (
+        "*Danh sách này lấy từ dữ liệu hiện có và có thể chưa đầy đủ.*"
+    )
+    LIST_CANDIDATES = 400
+
+    # Keeps the prompt small when a question names many drugs.
+    MAX_PASSAGES = 40
+    TOPIC_CANDIDATES = 15
 
     def __init__(
         self,
@@ -200,6 +307,14 @@ class RAGPipeline:
             {**message, "content": self._without_warnings(message["content"])}
             for message in history
         ]
+
+        reply = reply_to_small_talk(query)
+        if reply:
+            result = {**self._refusal_result(query, query), "answer": reply}
+            if in_crisis:
+                result["answer"] = f"{self.CRISIS_TEXT}\n\n{reply}"
+            return result
+
         search_query = self._rewrite(query, history)
 
         # "Thế amitriptylin thì sao?" may only now show what is asked.
@@ -281,12 +396,26 @@ class RAGPipeline:
 
         match = self.drug_catalog.match(search_query)
 
-        candidates = self.hybrid_retriever.retrieve(
-            query=search_query,
-            n_results=self.candidate_k,
-            candidate_k=self.candidate_k,
-            drug_ids=match.drug_ids or None,
-        )
+        groups, topics = self._plan(search_query, match.groups)
+        is_list = self._asks_for_list(search_query, groups, topics)
+
+        if is_list:
+            candidates = self._retrieve_one_per_drug(
+                search_query, groups, match.unknown_words
+            )
+        else:
+            candidates = self._retrieve(search_query, groups, topics)
+
+        if groups and topics and not is_list:
+            # Passages on other topics are never used: do not rank them.
+            relevant = {
+                id(candidate)
+                for topic in topics
+                for candidate in self.filter_results_by_intent(
+                    candidates, topic
+                )
+            }
+            candidates = [c for c in candidates if id(c) in relevant]
 
         # Rank everything, so that filtering cannot run out of results.
         ranked_results = self.reranker.rerank(
@@ -295,26 +424,43 @@ class RAGPipeline:
             top_k=len(candidates),
         )
 
-        if not match.groups:
+        if not groups:
             ranked_results = self._keep_relevant(
                 ranked_results, match.unknown_words
             )
 
-        filtered_results = self._select_top(
-            ranked_results,
-            groups=match.groups,
-            intents=self.detect_intents(search_query),
-        )
+        if is_list:
+            filtered_results = ranked_results[:self.MAX_PASSAGES]
+        else:
+            filtered_results = self._select_top(
+                ranked_results,
+                groups=groups,
+                intents=topics,
+            )
+
+        typo_note = self._typo_note(search_query, match.unknown_words)
+
+        if not filtered_results and typo_note:
+            return {
+                **self._refusal_result(query, search_query),
+                "answer": (
+                    f"{typo_note} Hãy kiểm tra tên trên vỏ hộp rồi hỏi lại "
+                    "với tên đúng nhé."
+                ),
+            }
 
         if not filtered_results:
             logger.info(
                 "RAG abstained before LLM: candidates=%d, drug_matched=%s",
                 len(candidates),
-                bool(match.groups),
+                bool(groups),
             )
             return self._refusal_result(query, search_query)
 
-        context = self.context_builder.build(filtered_results)
+        context = self.context_builder.build(
+            filtered_results,
+            compositions=self.drug_catalog.compositions,
+        )
 
         if not context or not context.strip():
             return self._refusal_result(query, search_query)
@@ -329,6 +475,25 @@ class RAGPipeline:
         if answer.strip() == self.REFUSAL_TEXT:
             return self._refusal_result(query, search_query)
 
+        if is_list:
+            # Many passages were read; cite only the drugs in the answer.
+            filtered_results = [
+                result
+                for result in filtered_results
+                if self.drug_catalog.is_named_in(
+                    result["metadata"]["drug_id"], answer
+                )
+            ] or filtered_results
+
+            if not groups:
+                answer = f"{answer}\n\n{self.LIST_NOTE}"
+
+        if typo_note:
+            answer = (
+                f"{typo_note} Câu trả lời dưới đây chưa xét đến tên này."
+                f"\n\n{answer}"
+            )
+
         logger.info(
             "RAG completed: candidates=%d, final_results=%d",
             len(candidates),
@@ -342,6 +507,165 @@ class RAGPipeline:
             "results": filtered_results,
             "context": context,
         }
+
+    def _plan(
+        self,
+        query: str,
+        groups: list[set[str]],
+    ) -> tuple[list[set[str]], list[str]]:
+        """Decide which drugs and which topics the answer must cover."""
+        topics = self.detect_intents(query)
+
+        if topics == ["overdose"]:
+            return groups, topics
+
+        compares = bool(_find_keywords(query, self.COMPARISON_KEYWORDS))
+
+        # "Medrol 16mg khác gì Medrol 4mg?" names two variants of one brand.
+        if compares and len(groups) == 1 and 2 <= len(groups[0]) <= 3:
+            groups = [{drug_id} for drug_id in sorted(groups[0])]
+
+        if len(groups) < 2:
+            return groups, topics
+
+        if compares:
+            topics = topics or list(self.COMPARISON_TOPICS)
+        elif _find_keywords(query, self.COMBINATION_KEYWORDS):
+            topics = list(dict.fromkeys([*topics, *self.COMBINATION_TOPICS]))
+
+        return groups, topics
+
+    def _asks_for_list(
+        self,
+        query: str,
+        groups: list[set[str]],
+        topics: list[str],
+    ) -> bool:
+        """Tell whether the answer is a list of drugs, not one drug."""
+        # "Thuốc dị ứng nào?" has words in between.
+        asks = _find_keywords(query, self.LIST_KEYWORDS) or re.search(
+            r"(?<!\w)(?:thuốc|thuoc) (?:\w+ ){1,4}(?:nào|nao)(?!\w)",
+            _normalize_text(query),
+        )
+
+        if not asks or set(topics) - {"indication"}:
+            return False
+
+        if not groups:
+            return True
+
+        # "Thuốc nào chứa ibuprofen?", but not "Nebilet kỵ thuốc nào?".
+        return (
+            len(groups) == 1
+            and len(groups[0]) > 1
+            and bool(_find_keywords(query, self.CONTAIN_KEYWORDS))
+            and not _find_keywords(query, self.COMBINATION_KEYWORDS)
+        )
+
+    def _retrieve_one_per_drug(
+        self,
+        query: str,
+        groups: list[set[str]],
+        unknown_words: list[str],
+    ) -> list[dict]:
+        """Find many drugs instead of many passages about a few drugs."""
+        if groups:
+            topic = "overview"
+            text = f"Thành phần hoạt chất: {query}"
+        elif unknown_words or _find_keywords(
+            query, self.NOT_ABOUT_USE_KEYWORDS
+        ):
+            topic = None
+            text = query
+        else:
+            topic = "indication"
+            text = f"Chỉ định: {query}"
+
+        results = self.hybrid_retriever.retrieve(
+            query=text,
+            n_results=self.LIST_CANDIDATES,
+            candidate_k=self.LIST_CANDIDATES,
+            drug_ids=groups[0] if groups else None,
+        )
+        best = {}
+
+        for result in self.filter_results_by_intent(
+            results, topic, prefer_own=False
+        ):
+            best.setdefault(result["metadata"]["drug_id"], result)
+
+        return list(best.values())[:self.candidate_k]
+
+    def _typo_note(self, query: str, unknown_words: list[str]) -> str:
+        """Ask about names that look misspelt; never correct them silently."""
+        notes = []
+
+        for word in unknown_words:
+            names = self.drug_catalog.suggest(word)
+
+            if names:
+                typed = next(
+                    (
+                        part
+                        for part in re.findall(r"\w+", query)
+                        if tokenize(part) == [word]
+                    ),
+                    word,
+                )
+                options = " hoặc ".join(f"**{name}**" for name in names)
+                notes.append(
+                    f'Mình không tìm thấy "{typed}" trong dữ liệu. '
+                    f"Có phải bạn muốn hỏi {options}?"
+                )
+
+        return " ".join(notes)
+
+    def _retrieve(
+        self,
+        query: str,
+        groups: list[set[str]],
+        topics: list[str],
+    ) -> list[dict]:
+        """Search each drug on its own, so that none crowds out another."""
+        count = self.candidate_k
+
+        if len(groups) > 3:
+            count = max(1, 3 * count // len(groups))
+
+        searches = [(query, count, group) for group in groups or [None]]
+
+        # Dozens of products contain paracetamol. One search cannot return
+        # every topic for all of them, so search topic by topic as well.
+        if len(groups) > 1:
+            searches += [
+                (
+                    f"{self.INTENT_SECTIONS[topic][0]}: {query}",
+                    self.TOPIC_CANDIDATES,
+                    group,
+                )
+                for group in groups
+                if len(group) > 3
+                for topic in topics
+            ]
+
+        candidates = {}
+
+        for text, limit, group in searches:
+            for item in self.hybrid_retriever.retrieve(
+                query=text,
+                n_results=limit,
+                candidate_k=limit,
+                drug_ids=group,
+            ):
+                metadata = item["metadata"]
+                key = (
+                    metadata["drug_id"],
+                    metadata["section"],
+                    metadata["chunk_index"],
+                )
+                candidates.setdefault(key, item)
+
+        return list(candidates.values())
 
     def _keep_relevant(
         self,
@@ -377,7 +701,8 @@ class RAGPipeline:
                 for group in groups
             ] or [matching]
 
-        limit = max(self.top_k * max(1, len(intents)), len(queues))
+        limit = max(self.top_k * max(1, len(intents)), 2 * len(queues))
+        limit = min(limit, self.MAX_PASSAGES)
         selected = []
 
         for rank in range(limit):
@@ -414,12 +739,14 @@ class RAGPipeline:
         self,
         results: list[dict],
         intent: str | None,
+        prefer_own: bool = True,
     ) -> list[dict]:
         """Keep the sections that answer the kind of question asked.
 
         A drug page has its own sections ("Liều lượng - Cách dùng") and
         general ones about the ingredient ("Liều dùng Perindopril"). The
-        general ones are used only for drugs without a section of their own.
+        general ones are used only for drugs without a section of their own,
+        unless `prefer_own` is false.
         """
         if intent is None:
             return results
@@ -458,6 +785,9 @@ class RAGPipeline:
             if result in own_results
             or (
                 result in general_results
-                and result["metadata"]["drug_id"] not in covered
+                and (
+                    not prefer_own
+                    or result["metadata"]["drug_id"] not in covered
+                )
             )
         ]

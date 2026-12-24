@@ -122,3 +122,17 @@ def test_chat_page_is_served_without_hiding_the_api(client):
     assert client.get("/style.css").status_code == 200
     assert client.get("/health").json() == {"status": "ok"}
     assert client.get("/docs").status_code == 200
+
+
+@pytest.mark.parametrize("query", ["", "   ", "\n\t"])
+def test_blank_question_is_rejected(client, query):
+    assert client.post("/api/v1/chat", json={"query": query}).status_code == 422
+
+
+def test_spaces_around_a_question_are_removed(client):
+    response = client.post("/api/v1/chat", json={"query": "  Arcoxia?  "})
+    history = client.get(
+        f"/api/v1/conversations/{response.json()['conversation_id']}"
+    ).json()
+
+    assert history["messages"][0]["content"] == "Arcoxia?"

@@ -76,12 +76,82 @@ function inline(text) {
   return nodes;
 }
 
+const TABLE_DIVIDER = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
+
+function tableCells(line) {
+  return line
+    .trim()
+    .replace(/^\|/, "")
+    .replace(/(^|[^\\])\|$/, "$1")
+    .split(/(?<!\\)\|/)
+    .map((cell) => cell.trim().replaceAll("\\|", "|"));
+}
+
+function isTable(lines, index) {
+  const divider = lines[index + 1] ?? "";
+  return (
+    lines[index].includes("|") &&
+    divider.includes("|") &&
+    TABLE_DIVIDER.test(divider) &&
+    tableCells(lines[index]).length === tableCells(divider).length
+  );
+}
+
+function renderTable(rows) {
+  const [head, ...body] = rows.map(tableCells);
+  const row = (tag, cells) =>
+    element(
+      "tr",
+      "",
+      ...head.map((_, column) => {
+        const lines = (cells[column] ?? "").split(/<br\s*\/?>/i);
+        return element(
+          tag,
+          "",
+          ...lines.flatMap((line, index) => [
+            ...(index ? [document.createElement("br")] : []),
+            ...inline(line.trim()),
+          ]),
+        );
+      }),
+    );
+
+  const scroller = element(
+    "div",
+    "table-scroll",
+    element(
+      "table",
+      "",
+      element("thead", "", row("th", head)),
+      element("tbody", "", ...body.map((cells) => row("td", cells))),
+    ),
+  );
+  // A wide table scrolls sideways: let keyboard users do that too.
+  scroller.tabIndex = 0;
+  scroller.setAttribute("role", "region");
+  scroller.setAttribute("aria-label", "Bảng");
+  return scroller;
+}
+
 function renderMarkdown(text) {
   const root = element("div", "answer");
   let lists = []; // open lists, outermost first: { indent, node }
   let paragraph = null;
 
-  for (const line of text.split("\n")) {
+  const allLines = text.split("\n");
+  for (let index = 0; index < allLines.length; index++) {
+    const line = allLines[index];
+
+    if (isTable(allLines, index)) {
+      const rows = [line];
+      index += 1; // the divider
+      while (allLines[index + 1]?.includes("|")) rows.push(allLines[++index]);
+      lists = [];
+      paragraph = null;
+      root.append(renderTable(rows));
+      continue;
+    }
+
     const item = line.match(/^(\s*)([-*•]|\d+[.)])\s+(.*)$/);
     const heading = line.match(/^\s*#{1,6}\s+(.*)$/);
 

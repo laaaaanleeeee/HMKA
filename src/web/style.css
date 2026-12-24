@@ -203,6 +203,18 @@ svg {
 .answer p, .answer ul, .answer ol { margin: 0 0 0.75rem; }
 .answer ul, .answer ol { padding-left: 1.4rem; }
 .answer li > ul, .answer li > ol { margin: 0.2rem 0; }
+.answer .table-scroll { margin: 0 0 0.75rem; overflow-x: auto; }
+.answer table { min-width: 30rem; border-collapse: collapse; font-size: 0.95em; }
+.answer th, .answer td {
+  padding: 0.5rem 0.65rem;
+  border: 1px solid var(--line);
+  min-width: 6rem;
+  text-align: left;
+  vertical-align: top;
+  /* The page breaks words anywhere, which would squeeze a column of labels. */
+  overflow-wrap: break-word;
+}
+.answer th { background: var(--panel); }
 .answer h3 { margin: 1rem 0 0.4rem; font-size: 1.05rem; }
 .answer code { padding: 0.1em 0.3em; border-radius: 0.25rem; background: var(--panel); }
 

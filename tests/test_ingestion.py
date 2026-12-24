@@ -60,3 +60,26 @@ def test_vector_store_reset_removes_old_documents(tmp_path):
         )
 
     assert store.collection.get()["documents"] == ["mới"]
+
+
+def test_wrong_default_ingredient_of_the_website_is_dropped():
+    page = (
+        "# {name}\n## Thông tin nhanh\nThành phần {summary}\n"
+        "## Thành phần hoạt chất\n| Abacavir | - |\n"
+        "## Tương tác thuốc\nThận trọng khi dùng với abacavir.\n"
+        "### Thông tin về hoạt chất: Abacavir\nThuốc này chứa Abacavir."
+    )
+
+    def sections(name, summary):
+        text = page.format(name=name, summary=summary)
+        return [
+            chunk["metadata"]["section"]
+            for chunk in build_chunks(text, "drug_1", "url")
+        ]
+
+    assert sections("Piascledine", "dầu quả bơ") == [
+        "Thông tin nhanh",
+        "Tương tác thuốc",
+    ]
+    # A drug that really contains it keeps everything.
+    assert len(sections("Ziagen", "Abacavir 300mg")) == 4

@@ -27,6 +27,14 @@ class PromptBuilder:
     12. Không nêu số viên hoặc liều có thể gây tử vong, kể cả khi CONTEXT
     có. Nếu người dùng đã uống quá nhiều thuốc, khuyên họ gọi 115 hoặc đến
     cơ sở y tế ngay.
+    13. Khi người dùng hỏi dùng chung hai thuốc mà CONTEXT cho thấy cả hai
+    có cùng một hoạt chất, phải nói rõ hoạt chất trùng nhau, dùng chung sẽ
+    cộng dồn liều và có thể gây quá liều, và khuyên không tự ý dùng chung.
+    14. Khi nêu hoạt chất của một thuốc, nêu đủ mọi hoạt chất ở dòng
+    "Hoạt chất" của thuốc đó.
+    15. Khi người dùng hỏi có những thuốc nào, liệt kê mọi thuốc trong
+    CONTEXT thực sự phù hợp, mỗi thuốc một dòng ngắn. Bỏ qua thuốc không
+    phù hợp, không cần nhắc tới.
     """
     
     def build(

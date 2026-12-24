@@ -46,6 +46,8 @@ class QueryRewriter:
             hoặc "còn tác dụng phụ thì sao".
             - Giữ nguyên ý định của người dùng.
             - Chỉ dùng thông tin có trong câu hỏi và lịch sử.
+            - Nếu trợ lý vừa hỏi "Có phải bạn muốn hỏi X?" và người dùng đồng
+            ý, viết lại câu hỏi trước đó của họ với tên đúng là X.
             - Không trả lời câu hỏi và không tự suy đoán tên thuốc.
             - Nếu không xác định được ngữ cảnh đáng tin cậy, giữ nguyên câu hỏi.
             - Chỉ trả về câu hỏi đã viết lại, không giải thích.
