@@ -1,8 +1,10 @@
 import logging
+from pathlib import Path
 from uuid import UUID
 
 import openai
 from fastapi import Depends, FastAPI, HTTPException
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy.orm import Session
 
 from src.api.dependencies import create_rag_pipeline
@@ -18,6 +20,8 @@ from src.database.dependencies import get_db
 from src.database.models import Conversation, Message, utc_now
 
 logger = logging.getLogger(__name__)
+
+WEB_DIR = Path(__file__).resolve().parents[1] / "web"
 
 app = FastAPI(
     title="Hospital Medication Knowledge Assistant",
@@ -234,3 +238,25 @@ def get_conversation_history(
             for message in messages
         ],
     )
+
+
+@app.delete("/api/v1/conversations/{conversation_id}", status_code=204)
+def delete_conversation(
+    conversation_id: UUID,
+    db: Session = Depends(get_db),
+):
+    conversation = db.get(Conversation, str(conversation_id))
+
+    if conversation is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Conversation not found.",
+        )
+
+    # Its messages are deleted with it.
+    db.delete(conversation)
+    db.commit()
+
+
+# The chat page. Mounted last, so that it never hides an API route.
+app.mount("/", StaticFiles(directory=WEB_DIR, html=True), name="web")

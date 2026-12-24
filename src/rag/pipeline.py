@@ -286,6 +286,10 @@ class RAGPipeline:
         )
         answer = self.llm.generate(prompt)
 
+        # The passages did not answer the question, so do not cite them.
+        if answer.strip() == self.REFUSAL_TEXT:
+            return self._refusal_result(query, search_query)
+
         logger.info(
             "RAG completed: candidates=%d, final_results=%d",
             len(candidates),

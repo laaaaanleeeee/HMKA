@@ -21,6 +21,7 @@ The system is designed to prioritize source-grounded responses and avoid answeri
 - **Conversation History:** Stores user and assistant messages in SQLite.
 - **Drug Recognition:** Detects drug and ingredient names in the question, with or without accents, and searches only the pages of those drugs.
 - **Out-of-Scope Handling:** Returns a predefined response for off-topic questions and for drugs that are not in the data.
+- **Chat Interface:** A responsive web page with source links, conversation history, and dark mode, served by the API itself.
 - **Emergency Warning:** Questions about overdose, poisoning, or danger signs always start with advice to call 115.
 - **REST API:** Provides endpoints through FastAPI.
 - **Docker Support:** Runs the application using Docker Compose.
@@ -82,7 +83,8 @@ HMKA/
 │   ├── embedding/           # Embedding model
 │   ├── rag/                 # RAG pipeline, prompts, context and LLM
 │   ├── retrieval/            # BM25, vector and hybrid retrieval
-│   └── reranking/            # Cross-encoder reranker
+│   ├── reranking/            # Cross-encoder reranker
+│   └── web/                  # Chat page (HTML, CSS, JavaScript)
 ├── scripts/
 │   ├── embedding/            # Embedding-related scripts
 │   └── ingestion/            # Data ingestion scripts
@@ -186,7 +188,13 @@ docker compose logs -f hmka-api
 
 The first startup may take longer because the application downloads and loads its embedding and reranking models.
 
-### 5. Verify the Application
+### 5. Use the Application
+
+Chat page:
+
+```text
+http://localhost:8000/
+```
 
 Health check:
 
@@ -263,6 +271,12 @@ Returns the conversation metadata and stored messages. Times are in UTC.
 
 Conversation IDs are random UUIDs. Anyone who has an ID can read that conversation, so treat it as a secret until user accounts are added.
 
+### Delete a Conversation
+
+`DELETE /api/v1/conversations/{conversation_id}`
+
+Deletes the conversation and its messages. Returns `204` with no content.
+
 ## Evaluation
 
 HMKA includes evaluation scripts and tests for several components:
@@ -301,7 +315,6 @@ Report quantitative metrics only alongside the test dataset, evaluation setup, a
 - Improve source selection and reduce irrelevant citations.
 - Strengthen out-of-scope detection and abstention behavior.
 - Add automated integration tests for the full API workflow.
-- Add a user-facing chat interface.
 - Introduce production deployment controls, authentication, monitoring, and resource management.
 
 ## License and Data Attribution

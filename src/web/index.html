@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>HMKA – Tra cứu thông tin thuốc</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%230b6b5d'/><path d='M13 7h6v6h6v6h-6v6h-6v-6H7v-6h6z' fill='white'/></svg>">
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <aside id="sidebar" class="sidebar" aria-label="Các cuộc trò chuyện">
+    <button id="new-chat" class="new-chat" type="button">Cuộc trò chuyện mới</button>
+    <ul id="conversations" class="conversations"></ul>
+    <p class="sidebar-note">Các cuộc trò chuyện được lưu trên trình duyệt này và trên máy chủ. Nếu dùng máy chung, hãy xoá sau khi xem xong.</p>
+  </aside>
+  <div id="backdrop" class="backdrop" hidden></div>
+
+  <div class="main">
+    <header class="topbar">
+      <button id="menu" class="icon-button menu" type="button" aria-label="Mở danh sách trò chuyện" aria-expanded="false" aria-controls="sidebar">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+      </button>
+      <h1>HMKA <span>Tra cứu thông tin thuốc</span></h1>
+      <a class="call" href="tel:115">Khẩn cấp: gọi 115</a>
+    </header>
+
+    <main id="scroller" class="scroller">
+      <section id="welcome" class="welcome">
+        <h2>Bạn muốn tra cứu thuốc nào?</h2>
+        <p>Nhập tên thuốc hoặc hoạt chất kèm điều bạn cần biết. Câu trả lời lấy từ tài liệu thuốc và có dẫn nguồn.</p>
+        <ul id="examples" class="examples"></ul>
+      </section>
+      <div id="messages" class="messages" role="log" aria-live="polite" aria-label="Nội dung trò chuyện"></div>
+    </main>
+
+    <form id="composer" class="composer">
+      <div class="field">
+        <label class="visually-hidden" for="question">Câu hỏi của bạn</label>
+        <textarea id="question" rows="1" maxlength="500" placeholder="Ví dụ: Nexium 10mg uống thế nào?"></textarea>
+        <button id="send" type="submit" aria-label="Gửi câu hỏi" disabled>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
+        </button>
+      </div>
+      <p class="hint">
+        <span>Thông tin chỉ để tham khảo, không thay thế tư vấn của bác sĩ hoặc dược sĩ.</span>
+        <span id="counter" class="counter" hidden></span>
+      </p>
+    </form>
+  </div>
+</body>
+</html>
