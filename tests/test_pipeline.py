@@ -131,7 +131,10 @@ def test_overdose_question_gets_overdose_section(pipeline, query):
 def test_overdose_question_never_falls_back_to_dosage(pipeline):
     result = pipeline.run("Quá liều Vastarel phải xử lý thế nào?")
 
-    assert result["answer"] == RAGPipeline.REFUSAL_TEXT
+    assert result["results"] == []
+    assert result["answer"] == (
+        f"{RAGPipeline.EMERGENCY_TEXT}\n\n{RAGPipeline.REFUSAL_TEXT}"
+    )
     assert pipeline.llm.prompts == []
 
 
@@ -168,15 +171,78 @@ def test_two_named_drugs_are_both_covered(pipeline):
 
 
 @pytest.mark.parametrize(
-    ("query", "intent"),
+    ("query", "intents"),
     [
-        ("Tài liệu nói gì về Nebilet?", None),
-        ("tai lieu noi gi ve nebilet", None),
-        ("Liều dùng Nebilet?", "dosage"),
-        ("Nebilet có những chống chỉ định nào?", "contraindication"),
-        ("Tác dụng không mong muốn của Nebilet?", "side_effect"),
-        ("Nebilet có công dụng gì?", "indication"),
+        ("Tài liệu nói gì về Nebilet?", []),
+        ("tai lieu noi gi ve nebilet", []),
+        ("Liều dùng Nebilet?", ["dosage"]),
+        ("Nebilet có những chống chỉ định nào?", ["contraindication"]),
+        ("Tác dụng không mong muốn của Nebilet?", ["side_effect"]),
+        ("Nebilet có công dụng gì?", ["indication"]),
+        (
+            "Công dụng và tác dụng phụ của Nebilet?",
+            ["side_effect", "indication"],
+        ),
+        (
+            "chi dinh va chong chi dinh cua nebilet",
+            ["contraindication", "indication"],
+        ),
+        ("Quá liều Nebilet, liều dùng đúng là bao nhiêu?", ["overdose"]),
     ],
 )
-def test_detect_intent(query, intent):
-    assert RAGPipeline.detect_intent(query) == intent
+def test_detect_intents(query, intents):
+    assert RAGPipeline.detect_intents(query) == intents
+
+
+# Only one part of a two-part question was answered.
+
+def test_both_parts_of_a_question_are_covered(pipeline):
+    pipeline.top_k = 1
+    result = pipeline.run("Liều dùng và tác dụng phụ của Nebilet?")
+
+    assert set(found(result)) == {
+        (NEBILET, "Liều lượng - Cách dùng"),
+        (NEBILET, "Tác dụng phụ"),
+    }
+
+
+# Emergencies must always show the 115 warning.
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "Quá liều Nebilet phải làm gì?",
+        "con toi uong nham nebilet",
+        "Uống Panadol xong bị khó thở",
+        "Tôi bị sốc phản vệ",
+    ],
+)
+def test_emergency_warning_comes_first(pipeline, query):
+    answer = pipeline.run(query)["answer"]
+
+    assert answer.startswith(RAGPipeline.EMERGENCY_TEXT)
+    assert "115" in answer
+
+
+def test_normal_question_has_no_warning(pipeline):
+    assert pipeline.run("Liều dùng Nebilet?")["answer"] == "Câu trả lời"
+
+
+def test_warning_is_detected_after_rewriting_and_kept_out_of_history(
+    pipeline,
+):
+    seen = []
+
+    def rewrite(query, history):
+        seen.extend(history)
+        return "Quá liều Nebilet thì sao?"
+
+    pipeline.query_rewriter = SimpleNamespace(rewrite=rewrite)
+    warning = RAGPipeline.EMERGENCY_TEXT
+    result = pipeline.run(
+        "Thế thì sao?",
+        [{"role": "assistant", "content": f"{warning}\n\nGọi cấp cứu."}],
+    )
+
+    assert seen == [{"role": "assistant", "content": "Gọi cấp cứu."}]
+    assert result["answer"].startswith(warning)

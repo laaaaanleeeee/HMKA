@@ -1,5 +1,16 @@
-from pydantic import BaseModel, Field
-from datetime import datetime
+from datetime import datetime, timezone
+from typing import Annotated
+from uuid import UUID
+
+from pydantic import AfterValidator, BaseModel, Field
+
+
+def _as_utc(value: datetime) -> datetime:
+    # SQLite does not store the time zone; all stored times are UTC.
+    return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
+UtcDatetime = Annotated[datetime, AfterValidator(_as_utc)]
 
 
 class ChatRequest(BaseModel):
@@ -8,9 +19,8 @@ class ChatRequest(BaseModel):
         max_length=500,
         description="User's medication-related question",
     )
-    conversation_id: int | None = Field(
+    conversation_id: UUID | None = Field(
         default=None,
-        gt=0,
         description="ID of an existing conversation, if available",
     )
 
@@ -22,19 +32,20 @@ class Source(BaseModel):
 
 
 class ChatResponse(BaseModel):
-    conversation_id: int
+    conversation_id: str
     answer: str
     sources: list[Source]
+
 
 class MessageHistoryItem(BaseModel):
     id: int
     role: str
     content: str
-    created_at: datetime
+    created_at: UtcDatetime
 
 
 class ConversationHistoryResponse(BaseModel):
-    conversation_id: int
-    created_at: datetime
-    updated_at: datetime
+    conversation_id: str
+    created_at: UtcDatetime
+    updated_at: UtcDatetime
     messages: list[MessageHistoryItem]

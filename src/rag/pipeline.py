@@ -20,9 +20,51 @@ def _canonical_section(text: str) -> str:
     return text.strip()
 
 
+def _find_keywords(query: str, keywords: tuple[str, ...]) -> list[str]:
+    """Return the keywords in the question, in the form they were typed."""
+    query = _normalize_text(query)
+
+    # Accents are dropped from the keywords only for questions typed
+    # without them: "liệu" and "liều" are different words.
+    if query == strip_accents(query):
+        query = query.replace("tai lieu", " ")
+        keywords = tuple(strip_accents(keyword) for keyword in keywords)
+
+    return [
+        keyword
+        for keyword in keywords
+        if re.search(rf"(?<!\w){re.escape(keyword)}(?!\w)", query)
+    ]
+
+
 class RAGPipeline:
     REFUSAL_TEXT = (
         "Không tìm thấy thông tin này trong tài liệu được cung cấp."
+    )
+
+    # Added by code, not by the LLM, so that it can never be left out.
+    EMERGENCY_TEXT = (
+        "⚠️ Nếu bạn hoặc người bên cạnh có thể đã dùng thuốc quá liều, bị "
+        "ngộ độc hoặc có dấu hiệu nguy hiểm (khó thở, sưng mặt hoặc họng, "
+        "co giật, lơ mơ, ngất), hãy gọi 115 hoặc đến cơ sở y tế gần nhất "
+        "ngay. Mang theo vỏ hộp thuốc đã dùng."
+    )
+
+    EMERGENCY_KEYWORDS = (
+        "quá liều",
+        "ngộ độc",
+        "uống nhầm",
+        "uống quá nhiều",
+        "tự tử",
+        "sốc phản vệ",
+        "phản vệ",
+        "khó thở",
+        "co giật",
+        "bất tỉnh",
+        "hôn mê",
+        "ngất",
+        "ngất xỉu",
+        "cấp cứu",
     )
 
     INTENT_SECTIONS = {
@@ -53,7 +95,8 @@ class RAGPipeline:
         ),
     }
 
-    # The first match wins, so "quá liều" must come before "liều".
+    # Longer phrases come first: "quá liều" before "liều" and
+    # "chống chỉ định" before "chỉ định".
     QUERY_INTENTS = (
         (
             "overdose",
@@ -152,12 +195,37 @@ class RAGPipeline:
             "context": "",
         }
 
+    @classmethod
+    def is_emergency(cls, query: str) -> bool:
+        return bool(_find_keywords(query, cls.EMERGENCY_KEYWORDS))
+
     def run(
         self,
         query: str,
         history: list[dict] | None = None,
     ) -> dict:
-        history = history or []
+        # Without this, "quá liều" in an earlier warning could leak into
+        # the rewritten question.
+        history = [
+            {
+                **message,
+                "content": message["content"]
+                .replace(self.EMERGENCY_TEXT, "")
+                .strip(),
+            }
+            for message in history or []
+        ]
+
+        result = self._answer(query, history)
+
+        if self.is_emergency(query) or self.is_emergency(
+            result["rewritten_query"]
+        ):
+            result["answer"] = f"{self.EMERGENCY_TEXT}\n\n{result['answer']}"
+
+        return result
+
+    def _answer(self, query: str, history: list[dict]) -> dict:
         search_query = query
 
         if self.query_rewriter is not None and history:
@@ -194,11 +262,9 @@ class RAGPipeline:
             )
 
         filtered_results = self._select_top(
-            self.filter_results_by_intent(
-                query=search_query,
-                results=ranked_results,
-            ),
-            match.groups,
+            ranked_results,
+            groups=match.groups,
+            intents=self.detect_intents(search_query),
         )
 
         if not filtered_results:
@@ -256,47 +322,55 @@ class RAGPipeline:
         self,
         results: list[dict],
         groups: list[set[str]],
+        intents: list[str],
     ) -> list[dict]:
-        """Take the best results, in turn for each drug that was named."""
-        if len(groups) < 2:
-            return results[:self.top_k]
+        """Take the best results in turn for each drug and each topic."""
+        queues = []
 
-        queues = [
-            [r for r in results if r["metadata"]["drug_id"] in group]
-            for group in groups
-        ]
+        for intent in intents or [None]:
+            matching = self.filter_results_by_intent(results, intent)
+            queues += [
+                [r for r in matching if r["metadata"]["drug_id"] in group]
+                for group in groups
+            ] or [matching]
+
+        limit = max(self.top_k * max(1, len(intents)), len(queues))
         selected = []
 
-        for rank in range(self.top_k):
+        for rank in range(limit):
             for queue in queues:
                 if rank < len(queue) and queue[rank] not in selected:
                     selected.append(queue[rank])
 
-        return selected[:max(self.top_k, len(groups))]
+        return selected[:limit]
 
     @classmethod
-    def detect_intent(cls, query: str) -> str | None:
+    def detect_intents(cls, query: str) -> list[str]:
+        """Return every topic asked about, e.g. uses and side effects."""
         query = _normalize_text(query)
-
-        # Accents are dropped from the keywords only for questions typed
-        # without them: "liệu" and "liều" are different words.
-        typed_without_accents = query == strip_accents(query)
-        if typed_without_accents:
-            query = query.replace("tai lieu", "")
+        intents = []
 
         for intent, keywords in cls.QUERY_INTENTS:
-            for keyword in keywords:
-                if typed_without_accents:
-                    keyword = strip_accents(keyword)
-                if keyword in query:
-                    return intent
+            found = _find_keywords(query, keywords)
 
-        return None
+            if not found:
+                continue
+
+            # Normal dosage must never answer an overdose question.
+            if intent == "overdose":
+                return [intent]
+
+            intents.append(intent)
+
+            for keyword in found:
+                query = query.replace(keyword, "|")
+
+        return intents
 
     def filter_results_by_intent(
         self,
-        query: str,
         results: list[dict],
+        intent: str | None,
     ) -> list[dict]:
         """Keep the sections that answer the kind of question asked.
 
@@ -304,8 +378,6 @@ class RAGPipeline:
         general ones about the ingredient ("Liều dùng Perindopril"). The
         general ones are used only for drugs without a section of their own.
         """
-        intent = self.detect_intent(query)
-
         if intent is None:
             return results
 

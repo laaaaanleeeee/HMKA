@@ -21,7 +21,9 @@ class PromptBuilder:
     tự kết luận chúng tương đương hoặc thay thế cho nhau.
     9. Nếu CONTEXT không có đủ thông tin để trả lời, hãy nói chính xác:
     "Không tìm thấy thông tin này trong tài liệu được cung cấp."
-    10. Trả lời bằng tiếng Việt, ngắn gọn, rõ ràng và trực tiếp.
+    10. Nếu câu hỏi có nhiều ý, trả lời lần lượt từng ý. Ý nào CONTEXT
+    không có thông tin thì nói rõ là không tìm thấy cho riêng ý đó.
+    11. Trả lời bằng tiếng Việt, ngắn gọn, rõ ràng và trực tiếp.
     """
     
     def build(

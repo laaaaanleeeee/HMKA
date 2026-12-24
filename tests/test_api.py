@@ -1,5 +1,6 @@
 import importlib
 import sys
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -52,4 +53,46 @@ def test_first_chat_works_on_a_new_database(client):
 
 
 def test_unknown_conversation_returns_404(client):
-    assert client.get("/api/v1/conversations/999").status_code == 404
+    unknown = "00000000-0000-4000-8000-000000000000"
+    assert client.get(f"/api/v1/conversations/{unknown}").status_code == 404
+
+
+def test_conversations_cannot_be_opened_by_counting(client):
+    ids = {
+        client.post("/api/v1/chat", json={"query": "Xin chào"}).json()[
+            "conversation_id"
+        ]
+        for _ in range(2)
+    }
+
+    assert all(len(conversation_id) == 36 for conversation_id in ids)
+    assert len(ids) == 2
+    assert client.get("/api/v1/conversations/1").status_code == 422
+
+
+def test_conversation_continues_with_its_id(client):
+    first = client.post("/api/v1/chat", json={"query": "Một"}).json()
+    second = client.post(
+        "/api/v1/chat",
+        json={"query": "Hai", "conversation_id": first["conversation_id"]},
+    ).json()
+    history = client.get(
+        f"/api/v1/conversations/{first['conversation_id']}"
+    ).json()
+
+    assert second["conversation_id"] == first["conversation_id"]
+    assert len(history["messages"]) == 4
+
+
+def test_times_are_utc_and_in_order(client):
+    conversation_id = client.post(
+        "/api/v1/chat", json={"query": "Xin chào"}
+    ).json()["conversation_id"]
+    history = client.get(f"/api/v1/conversations/{conversation_id}").json()
+
+    created = datetime.fromisoformat(history["created_at"])
+    updated = datetime.fromisoformat(history["updated_at"])
+
+    assert created.utcoffset() == timedelta(0)
+    assert created <= updated
+    assert abs(datetime.now(timezone.utc) - updated) < timedelta(minutes=1)

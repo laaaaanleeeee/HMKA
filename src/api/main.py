@@ -1,5 +1,5 @@
 import logging
-from datetime import datetime
+from uuid import UUID
 
 import openai
 from fastapi import Depends, FastAPI, HTTPException
@@ -15,7 +15,7 @@ from src.api.schemas import (
 )
 from src.database.database import Base, engine
 from src.database.dependencies import get_db
-from src.database.models import Conversation, Message
+from src.database.models import Conversation, Message, utc_now
 
 logger = logging.getLogger(__name__)
 
@@ -48,7 +48,7 @@ def chat(
         if request.conversation_id is not None:
             conversation = db.get(
                 Conversation,
-                request.conversation_id,
+                str(request.conversation_id),
             )
 
             if conversation is None:
@@ -133,7 +133,7 @@ def chat(
             ]
         )
 
-        conversation.updated_at = datetime.utcnow()
+        conversation.updated_at = utc_now()
 
         db.commit()
         db.refresh(conversation)
@@ -202,10 +202,10 @@ def chat(
     response_model=ConversationHistoryResponse,
 )
 def get_conversation_history(
-    conversation_id: int,
+    conversation_id: UUID,
     db: Session = Depends(get_db),
 ):
-    conversation = db.get(Conversation, conversation_id)
+    conversation = db.get(Conversation, str(conversation_id))
 
     if conversation is None:
         raise HTTPException(
@@ -215,7 +215,7 @@ def get_conversation_history(
 
     messages = (
         db.query(Message)
-        .filter(Message.conversation_id == conversation_id)
+        .filter(Message.conversation_id == conversation.id)
         .order_by(Message.created_at.asc(), Message.id.asc())
         .all()
     )

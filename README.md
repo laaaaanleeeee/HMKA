@@ -21,6 +21,7 @@ The system is designed to prioritize source-grounded responses and avoid answeri
 - **Conversation History:** Stores user and assistant messages in SQLite.
 - **Drug Recognition:** Detects drug and ingredient names in the question, with or without accents, and searches only the pages of those drugs.
 - **Out-of-Scope Handling:** Returns a predefined response for off-topic questions and for drugs that are not in the data.
+- **Emergency Warning:** Questions about overdose, poisoning, or danger signs always start with advice to call 115.
 - **REST API:** Provides endpoints through FastAPI.
 - **Docker Support:** Runs the application using Docker Compose.
 
@@ -231,7 +232,7 @@ Example response structure:
 
 ```json
 {
-  "conversation_id": 16,
+  "conversation_id": "0b9f6c1e-2f0a-4a55-9d3c-6b1f5a7c8e21",
   "answer": "Thành phần hoạt chất của thuốc Techepa là L-Ornithin L-Aspartat.",
   "sources": [
     {
@@ -250,7 +251,7 @@ To continue a conversation, send the returned `conversation_id` in a subsequent 
 ```json
 {
   "query": "Thuốc này có những chống chỉ định nào?",
-  "conversation_id": 16
+  "conversation_id": "0b9f6c1e-2f0a-4a55-9d3c-6b1f5a7c8e21"
 }
 ```
 
@@ -258,7 +259,9 @@ To continue a conversation, send the returned `conversation_id` in a subsequent 
 
 `GET /api/v1/conversations/{conversation_id}`
 
-Returns the conversation metadata and stored messages.
+Returns the conversation metadata and stored messages. Times are in UTC.
+
+Conversation IDs are random UUIDs. Anyone who has an ID can read that conversation, so treat it as a secret until user accounts are added.
 
 ## Evaluation
 

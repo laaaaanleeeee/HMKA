@@ -1,4 +1,5 @@
-from datetime import datetime
+from datetime import datetime, timezone
+from uuid import uuid4
 
 from sqlalchemy import DateTime, ForeignKey, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -6,23 +7,29 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from src.database.database import Base
 
 
+def utc_now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
 class Conversation(Base):
     __tablename__ = "conversations"
 
-    id: Mapped[int] = mapped_column(
+    # Random, so that nobody can open a conversation by guessing its ID.
+    id: Mapped[str] = mapped_column(
+        String(36),
         primary_key=True,
-        autoincrement=True,
+        default=lambda: str(uuid4()),
     )
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime,
-        default=datetime.now,
+        default=utc_now,
     )
 
     updated_at: Mapped[datetime] = mapped_column(
         DateTime,
-        default=datetime.now,
-        onupdate=datetime.now,
+        default=utc_now,
+        onupdate=utc_now,
     )
 
     messages: Mapped[list["Message"]] = relationship(
@@ -39,9 +46,10 @@ class Message(Base):
         autoincrement=True,
     )
 
-    conversation_id: Mapped[int] = mapped_column(
+    conversation_id: Mapped[str] = mapped_column(
         ForeignKey("conversations.id"),
         nullable=False,
+        index=True,
     )
 
     role: Mapped[str] = mapped_column(
@@ -56,7 +64,7 @@ class Message(Base):
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime,
-        default=datetime.now,
+        default=utc_now,
     )
 
     conversation: Mapped["Conversation"] = relationship(
