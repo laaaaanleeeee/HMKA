@@ -74,7 +74,8 @@ class BM25Retriever:
     def retrieve(
         self,
         query: str,
-        n_results: int = 5
+        n_results: int = 5,
+        drug_ids: set[str] | None = None
     ):
 
         query_tokens = self._tokenize(query)
@@ -84,6 +85,13 @@ class BM25Retriever:
         )
 
         ranked_indices = scores.argsort()[::-1]
+
+        if drug_ids:
+            ranked_indices = [
+                index
+                for index in ranked_indices
+                if self.metadatas[index]["drug_id"] in drug_ids
+            ]
 
         top_indices = ranked_indices[
             :n_results

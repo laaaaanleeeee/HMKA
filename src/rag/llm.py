@@ -1,68 +1,57 @@
 import os
-import time
 
 from dotenv import load_dotenv
-from google import genai
-from google.genai import errors
+from openai import OpenAI
 
 load_dotenv()
 
+DEFAULT_BASE_URL = "https://api.vilao.ai/v1"
+DEFAULT_MODEL = "jpt/gpt-5.6-luna"
 
-class GeminiLLM:
+
+class ChatLLM:
+    """Client for any OpenAI-compatible chat completions API."""
 
     def __init__(
         self,
-        model_name: str = "gemini-3.6-flash",
+        model_name: str | None = None,
+        base_url: str | None = None,
         max_attempts: int = 3,
+        timeout: float = 60.0,
     ) -> None:
-        api_key = os.getenv("GEMINI_API_KEY")
+        api_key = (os.getenv("LLM_API_KEY") or "").strip()
 
         if not api_key:
-            raise ValueError("GEMINI_API_KEY is not set.")
+            raise ValueError("LLM_API_KEY is not set.")
 
         if max_attempts < 1:
             raise ValueError("max_attempts must be at least 1.")
 
-        self.client = genai.Client(api_key=api_key)
-        self.model_name = model_name
-        self.max_attempts = max_attempts
+        self.model_name = (
+            model_name or os.getenv("LLM_MODEL") or DEFAULT_MODEL
+        )
+
+        # The SDK retries connection errors, 429 and 5xx with backoff.
+        self.client = OpenAI(
+            api_key=api_key,
+            base_url=(
+                base_url or os.getenv("LLM_BASE_URL") or DEFAULT_BASE_URL
+            ),
+            max_retries=max_attempts - 1,
+            timeout=timeout,
+        )
 
     def generate(self, prompt: str) -> str:
-        for attempt in range(self.max_attempts):
-            try:
-                response = self.client.models.generate_content(
-                    model=self.model_name,
-                    contents=prompt,
-                )
+        response = self.client.chat.completions.create(
+            model=self.model_name,
+            messages=[{"role": "user", "content": prompt}],
+        )
 
-                answer = (response.text or "").strip()
+        answer = ""
+        if response.choices:
+            answer = (response.choices[0].message.content or "").strip()
 
-                if not answer:
-                    raise RuntimeError(
-                        "Gemini returned an empty response."
-                    )
+        if not answer:
+            raise RuntimeError("The LLM returned an empty response.")
 
-                return answer
-
-            except errors.ClientError as exc:
-                if exc.code == 429:
-                    raise RuntimeError(
-                        "Gemini API quota exhausted (429). "
-                        "Check your API quota or billing settings."
-                    ) from exc
-                raise
-
-            except errors.ServerError as exc:
-                if exc.code not in (500, 502, 503, 504):
-                    raise
-
-                if attempt == self.max_attempts - 1:
-                    raise
-
-                wait_seconds = 2 ** (attempt + 1)
-                print(
-                    f"[Gemini] Server error {exc.code}. "
-                    f"Retrying in {wait_seconds}s "
-                    f"(attempt {attempt + 1}/{self.max_attempts})..."
-                )
-                time.sleep(wait_seconds)
+        return answer

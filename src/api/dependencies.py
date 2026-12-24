@@ -7,7 +7,7 @@ from src.retrieval.hybrid_retriever import HybridRetriever
 from src.reranking.reranker import BGEReranker
 from src.rag.context_builder import ContextBuilder
 from src.rag.prompt_builder import PromptBuilder
-from src.rag.llm import GeminiLLM
+from src.rag.llm import ChatLLM
 from src.rag.pipeline import RAGPipeline
 from src.rag.query_rewriter import QueryRewriter
 
@@ -45,10 +45,7 @@ def create_rag_pipeline() -> RAGPipeline:
     context_builder = ContextBuilder()
     prompt_builder = PromptBuilder()
 
-    llm = GeminiLLM(
-        model_name=os.getenv("GEMINI_MODEL", "gemini-3.6-flash"),
-        max_attempts=3,
-    )
+    llm = ChatLLM(max_attempts=3)
 
     query_rewriter = QueryRewriter(
         llm=llm,

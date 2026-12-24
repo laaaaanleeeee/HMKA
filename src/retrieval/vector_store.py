@@ -11,12 +11,21 @@ class ChromaVectorStore:
             path=persist_directory
         )
 
+        self.collection_name = collection_name
+        self._open_collection()
+
+    def _open_collection(self):
         self.collection = self.client.get_or_create_collection(
-            name=collection_name,
+            name=self.collection_name,
             metadata={
                 "description": "Vietnamese drug information chunks"
             }
         )
+
+    def reset(self):
+        """Delete all stored vectors and start with an empty collection."""
+        self.client.delete_collection(self.collection_name)
+        self._open_collection()
 
     def count(self) -> int:
         return self.collection.count()
@@ -49,9 +58,13 @@ class ChromaVectorStore:
     def query(
         self,
         query_embedding,
-        n_results: int = 5
+        n_results: int = 5,
+        drug_ids: set[str] | None = None
     ):
         return self.collection.query(
             query_embeddings=[query_embedding.tolist()],
-            n_results=n_results
+            n_results=n_results,
+            where=(
+                {"drug_id": {"$in": sorted(drug_ids)}} if drug_ids else None
+            )
         )

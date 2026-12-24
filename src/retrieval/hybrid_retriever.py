@@ -21,7 +21,8 @@ class HybridRetriever:
         self,
         query: str,
         n_results: int = 5,
-        candidate_k: int = 20
+        candidate_k: int = 20,
+        drug_ids: set[str] | None = None
     ):
         # --------------------------------------------------
         # 1. Vector Retrieval
@@ -31,7 +32,8 @@ class HybridRetriever:
 
         vector_results = self.vector_store.query(
             query_embedding=query_embedding,
-            n_results=candidate_k
+            n_results=candidate_k,
+            drug_ids=drug_ids
         )
 
         vector_documents = vector_results["documents"][0]
@@ -43,7 +45,8 @@ class HybridRetriever:
 
         bm25_results = self.bm25_retriever.retrieve(
             query=query,
-            n_results=candidate_k
+            n_results=candidate_k,
+            drug_ids=drug_ids
         )
 
         # --------------------------------------------------

@@ -1,6 +1,7 @@
 
 import json
 import logging
+import os
 import sys
 import time
 import traceback
@@ -16,7 +17,7 @@ from src.retrieval.hybrid_retriever import HybridRetriever
 from src.reranking.reranker import BGEReranker
 from src.rag.context_builder import ContextBuilder
 from src.rag.prompt_builder import PromptBuilder
-from src.rag.llm import GeminiLLM
+from src.rag.llm import ChatLLM, DEFAULT_MODEL
 from src.rag.query_rewriter import QueryRewriter
 from src.rag.pipeline import RAGPipeline
 
@@ -24,9 +25,9 @@ from src.rag.pipeline import RAGPipeline
 QUERY_FILE = ROOT_DIR / "evaluation" / "retrieval" / "evaluation_queries.json"
 OUTPUT_DIR = ROOT_DIR / "evaluation" / "rag" / "results"
 
-OUTPUT_FILE = OUTPUT_DIR / "rag_results_gemini_fixed.json"
+OUTPUT_FILE = OUTPUT_DIR / "rag_results.json"
 
-MODEL_NAME = "gemini-3.6-flash"
+MODEL_NAME = os.getenv("LLM_MODEL") or DEFAULT_MODEL
 RUN_VERSION = "filter_fix_v1"
 REFUSAL_TEXT = (
     "Không tìm thấy thông tin này trong tài liệu được cung cấp."
@@ -62,7 +63,7 @@ def build_pipeline():
         use_fp16=True,
     )
 
-    llm = GeminiLLM(
+    llm = ChatLLM(
         model_name=MODEL_NAME,
         max_attempts=3,
     )
@@ -281,7 +282,7 @@ def main():
                 ])
 
                 if is_quota_error(exc):
-                    print("Gemini quota exhausted; stopping evaluation.")
+                    print("LLM quota exhausted; stopping evaluation.")
                     break
 
                 print(f"Request failed: {exc}")

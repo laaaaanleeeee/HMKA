@@ -1,8 +1,8 @@
 import logging
 from datetime import datetime
 
+import openai
 from fastapi import Depends, FastAPI, HTTPException
-from google.genai import errors as genai_errors
 from sqlalchemy.orm import Session
 
 from src.api.dependencies import create_rag_pipeline
@@ -13,6 +13,7 @@ from src.api.schemas import (
     ConversationHistoryResponse,
     MessageHistoryItem,
 )
+from src.database.database import Base, engine
 from src.database.dependencies import get_db
 from src.database.models import Conversation, Message
 
@@ -23,6 +24,9 @@ app = FastAPI(
     description="Vietnamese medication knowledge assistant powered by RAG.",
     version="1.0.0",
 )
+
+# Create missing tables; existing tables and their data are left unchanged.
+Base.metadata.create_all(bind=engine)
 
 # Load AI models and retrieval components once at startup.
 rag_pipeline = create_rag_pipeline()
@@ -144,48 +148,37 @@ def chat(
         db.rollback()
         raise
 
-    except genai_errors.ClientError as exc:
+    except openai.RateLimitError as exc:
         db.rollback()
-        logger.exception("Gemini API client error")
+        logger.exception("LLM API rate limit or quota error")
 
-        if exc.code == 429:
+        raise HTTPException(
+            status_code=429,
+            detail=(
+                "LLM API quota exhausted. "
+                "Please check your API quota or billing settings "
+                "and try again later."
+            ),
+        ) from exc
+
+    except openai.APIStatusError as exc:
+        db.rollback()
+        logger.exception("LLM API returned status %s", exc.status_code)
+
+        if exc.status_code >= 500:
             raise HTTPException(
-                status_code=429,
-                detail=(
-                    "Gemini API quota exhausted. "
-                    "Please check your API quota or billing settings "
-                    "and try again later."
-                ),
+                status_code=503,
+                detail="The LLM API is temporarily unavailable.",
             ) from exc
 
         raise HTTPException(
             status_code=502,
-            detail="The Gemini API rejected the request.",
+            detail="The LLM API rejected the request.",
         ) from exc
 
-    except genai_errors.ServerError as exc:
+    except (openai.APIConnectionError, RuntimeError) as exc:
         db.rollback()
-        logger.exception("Gemini API server error")
-
-        raise HTTPException(
-            status_code=503,
-            detail="The Gemini API is temporarily unavailable.",
-        ) from exc
-
-    except RuntimeError as exc:
-        db.rollback()
-        logger.exception("LLM or RAG runtime error")
-
-        detail = str(exc).lower()
-
-        if "quota" in detail or "429" in detail:
-            raise HTTPException(
-                status_code=429,
-                detail=(
-                    "Gemini API quota exhausted. "
-                    "Please try again later."
-                ),
-            ) from exc
+        logger.exception("LLM connection or RAG runtime error")
 
         raise HTTPException(
             status_code=503,

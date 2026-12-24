@@ -1,235 +1,80 @@
-import os
+"""Collect drug page URLs from the listing pages."""
+
 import json
-import time
 
-from dotenv import load_dotenv
-from firecrawl import Firecrawl
-
-
-# CONFIG
+from common import (
+    DATA_DIR,
+    URL_FILE,
+    create_client,
+    drug_id_from_url,
+    load_urls,
+    scrape_batch,
+)
 
 BASE_URL = "https://thuocbietduoc.com.vn/thuoc/drgsearch.aspx"
 
 TARGET_SAMPLES = 500
 MAX_PAGES = 50
+PAGES_PER_BATCH = 5
 
-URL_FILE = "../data/drug_urls.json"
-STATE_FILE = "../data/crawl_state.json"
-
-RETRY_DELAYS = [15, 30, 60]
-PAGE_DELAY = 15
+STATE_FILE = DATA_DIR / "crawl_state.json"
 
 
-# SETUP
+def main():
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
 
-load_dotenv()
+    # Keyed by drug ID so one drug never appears twice.
+    drug_urls = {drug_id_from_url(url): url for url in load_urls()}
 
-app = Firecrawl(
-    api_key=os.getenv("FIRECRAWL_API_KEY")
-)
-
-os.makedirs("../data", exist_ok=True)
-
-
-# LOAD PREVIOUS PROGRESS
-
-drug_urls = set()
-
-if os.path.exists(URL_FILE):
-    with open(URL_FILE, "r", encoding="utf-8") as f:
-        drug_urls = set(json.load(f))
-
-    print(f"Loaded existing URLs: {len(drug_urls)}")
-
-
-last_completed_page = 0
-
-if os.path.exists(STATE_FILE):
-    with open(STATE_FILE, "r", encoding="utf-8") as f:
-        state = json.load(f)
-
-    last_completed_page = state.get("last_completed_page", 0)
-
-    print(
-        f"Last completed page: "
-        f"{last_completed_page}"
-    )
-
-
-start_page = last_completed_page + 1
-
-
-# CRAWL PAGINATION
-
-for page in range(start_page, MAX_PAGES + 1):
-
-    # Stop if enough samples
-    if len(drug_urls) >= TARGET_SAMPLES:
-        break
-
-    if page == 1:
-        url = BASE_URL
-    else:
-        url = f"{BASE_URL}?page={page}"
-
-    print("\n" + "=" * 60)
-    print(f"Crawling listing page {page}...")
-    print(f"URL: {url}")
-    print(f"Current unique URLs: {len(drug_urls)}")
-
-    result = None
-
-    # RETRY
-
-    for attempt in range(len(RETRY_DELAYS) + 1):
-
-        try:
-            result = app.scrape(
-                url,
-                formats=["links"],
-                only_main_content=True
-            )
-
-            break
-
-        except Exception as e:
-
-            print(
-                f"\nRequest failed "
-                f"(attempt {attempt + 1})"
-            )
-
-            print(f"Error: {e}")
-
-            if attempt < len(RETRY_DELAYS):
-
-                delay = RETRY_DELAYS[attempt]
-
-                print(
-                    f"Retrying after "
-                    f"{delay} seconds..."
-                )
-
-                time.sleep(delay)
-
-            else:
-
-                print(
-                    "\nMaximum retries reached."
-                )
-
-                print(
-                    "Progress has been saved."
-                )
-
-                print(
-                    "Run the script again "
-                    "to continue."
-                )
-
-                exit(1)
-
-    # EXTRACT DRUG URLS
-
-    page_drug_urls = [
-        link
-        for link in result.links
-        if "/thuoc-" in link
-        and link.endswith(".aspx")
-    ]
-
-    print(
-        f"Drug URLs found on page: "
-        f"{len(page_drug_urls)}"
-    )
-
-    # Remove duplicates
-    before_count = len(drug_urls)
-
-    drug_urls.update(page_drug_urls)
-
-    new_count = len(drug_urls) - before_count
-
-    print(
-        f"New unique URLs: {new_count}"
-    )
-
-    print(
-        f"Total unique URLs: "
-        f"{len(drug_urls)}"
-    )
-
-    # SAVE URLS
-
-    with open(
-        URL_FILE,
-        "w",
-        encoding="utf-8"
-    ) as f:
-
-        json.dump(
-            sorted(drug_urls),
-            f,
-            ensure_ascii=False,
-            indent=2
+    done_pages = set()
+    if STATE_FILE.exists():
+        done_pages = set(
+            json.loads(STATE_FILE.read_text(encoding="utf-8"))["done_pages"]
         )
 
-    # SAVE CHECKPOINT
+    pending = [p for p in range(1, MAX_PAGES + 1) if p not in done_pages]
+    client = create_client()
 
-    state = {
-        "last_completed_page": page,
-        "total_urls": len(drug_urls)
-    }
+    while pending and len(drug_urls) < TARGET_SAMPLES:
+        pages, pending = pending[:PAGES_PER_BATCH], pending[PAGES_PER_BATCH:]
+        page_urls = {
+            BASE_URL if page == 1 else f"{BASE_URL}?page={page}": page
+            for page in pages
+        }
 
-    with open(
-        STATE_FILE,
-        "w",
-        encoding="utf-8"
-    ) as f:
+        results = {
+            result.metadata.source_url: result
+            for result in scrape_batch(client, list(page_urls), "links")
+        }
 
-        json.dump(
-            state,
-            f,
-            ensure_ascii=False,
-            indent=2
+        for url, page in page_urls.items():
+            links = results[url].links if url in results else None
+
+            if not links:
+                print(f"Page {page}: FAILED, run again to retry")
+                continue
+
+            for link in links:
+                drug_id = drug_id_from_url(link)
+                if drug_id and len(drug_urls) < TARGET_SAMPLES:
+                    drug_urls.setdefault(drug_id, link)
+
+            done_pages.add(page)
+
+        URL_FILE.write_text(
+            json.dumps(
+                list(drug_urls.values()), ensure_ascii=False, indent=2
+            ),
+            encoding="utf-8",
         )
-
-    print(
-        f"Progress saved "
-        f"(page {page})"
-    )
-
-    # STOP CONDITION
-
-    if len(drug_urls) >= TARGET_SAMPLES:
-
-        print(
-            "\nTarget reached!"
+        STATE_FILE.write_text(
+            json.dumps({"done_pages": sorted(done_pages)}),
+            encoding="utf-8",
         )
+        print(f"Pages {pages}: {len(drug_urls)} unique URLs", flush=True)
 
-        break
-
-    # RATE LIMIT PROTECTION
-
-    print(
-        f"Waiting {PAGE_DELAY} seconds "
-        f"before next page..."
-    )
-
-    time.sleep(PAGE_DELAY)
+    print(f"Finished: {len(drug_urls)} URLs saved to {URL_FILE}")
 
 
-# FINAL RESULT
-
-print("\n" + "=" * 60)
-print("CRAWLING FINISHED")
-print("=" * 60)
-
-print(
-    f"Total unique drug URLs: "
-    f"{len(drug_urls)}"
-)
-
-print(
-    f"Saved to: {URL_FILE}"
-)
+if __name__ == "__main__":
+    main()

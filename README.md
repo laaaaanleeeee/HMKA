@@ -15,11 +15,12 @@ The system is designed to prioritize source-grounded responses and avoid answeri
 - **Hybrid Retrieval:** Combines semantic vector search and BM25 keyword search.
 - **Reciprocal Rank Fusion (RRF):** Combines rankings from different retrieval methods.
 - **Cross-Encoder Reranking:** Uses BGE reranking to improve the relevance of retrieved passages.
-- **RAG Pipeline:** Builds context from retrieved documents and generates answers using the Gemini API.
+- **RAG Pipeline:** Builds context from retrieved documents and generates answers using an OpenAI-compatible LLM API.
 - **Query Rewriting:** Uses conversation history to help interpret follow-up questions.
 - **Source References:** Returns drug names, document sections, and source URLs.
 - **Conversation History:** Stores user and assistant messages in SQLite.
-- **Out-of-Scope Handling:** Rejects unsupported question categories and returns a predefined response when applicable.
+- **Drug Recognition:** Detects drug and ingredient names in the question, with or without accents, and searches only the pages of those drugs.
+- **Out-of-Scope Handling:** Returns a predefined response for off-topic questions and for drugs that are not in the data.
 - **REST API:** Provides endpoints through FastAPI.
 - **Docker Support:** Runs the application using Docker Compose.
 
@@ -37,7 +38,7 @@ flowchart TD
     G --> H["Intent and Result Filtering"]
     H --> I["Context Builder"]
     I --> J["Prompt Builder"]
-    J --> K["Gemini API"]
+    J --> K["LLM API"]
     K --> L["Answer and Source References"]
     L --> M["FastAPI Response"]
     B --> N["SQLite Conversation History"]
@@ -55,19 +56,19 @@ flowchart TD
 | Keyword Retrieval | BM25 (`rank-bm25`) |
 | Hybrid Retrieval | Reciprocal Rank Fusion |
 | Reranking Model | `BAAI/bge-reranker-v2-m3` |
-| LLM | Google Gemini API |
+| LLM | `jpt/gpt-5.6-luna` via an OpenAI-compatible API |
 | Conversation Storage | SQLite and SQLAlchemy |
 | Deployment | Docker and Docker Compose |
 
 ## RAG Workflow
 
 1. **Query processing:** Receives the user's question and optionally uses recent conversation history to rewrite follow-up queries.
-2. **Hybrid retrieval:** Retrieves candidate passages using semantic embeddings and BM25 keyword matching.
+2. **Drug recognition and hybrid retrieval:** Limits the search to the drugs named in the question, then retrieves candidate passages using semantic embeddings and BM25 keyword matching.
 3. **Rank fusion:** Combines retrieval rankings using Reciprocal Rank Fusion.
 4. **Reranking:** Applies a BGE cross-encoder reranker to prioritize relevant passages.
-5. **Filtering:** Applies medication intent and section-based filtering to reduce irrelevant context.
+5. **Filtering:** Keeps the sections that match the type of question. If no known drug is named, passages with a low reranker score are dropped.
 6. **Context construction:** Formats selected passages with drug names, section titles, and source URLs.
-7. **Answer generation:** Sends the question and retrieved context to Gemini with grounding instructions.
+7. **Answer generation:** Sends the question and retrieved context to the LLM with grounding instructions.
 8. **Response and persistence:** Returns the answer and source references, then stores the conversation in SQLite.
 
 ## Project Structure
@@ -76,7 +77,7 @@ flowchart TD
 HMKA/
 ├── src/
 │   ├── api/                 # FastAPI routes and schemas
-│   ├── core/                # Core database components
+│   ├── database/            # SQLite models and sessions
 │   ├── embedding/           # Embedding model
 │   ├── rag/                 # RAG pipeline, prompts, context and LLM
 │   ├── retrieval/            # BM25, vector and hybrid retrieval
@@ -89,6 +90,7 @@ HMKA/
 │   ├── embedding/            # Embedding evaluation
 │   ├── rag/                  # RAG evaluation and filtering tests
 │   └── retrieval/            # Retrieval evaluation and tests
+├── tests/                    # Automated tests (pytest)
 ├── Dockerfile
 ├── docker-compose.yml
 ├── requirements.txt
@@ -105,7 +107,7 @@ HMKA/
 ### Prerequisites
 
 - Docker Desktop with Docker Compose
-- A Gemini API key
+- An API key for an OpenAI-compatible LLM provider (default: `https://api.vilao.ai/v1`)
 - Internet access for downloading model weights on the first run
 
 ### 1. Clone the Repository
@@ -131,7 +133,9 @@ Configure the required values in `.env`:
 
 ```dotenv
 FIRECRAWL_API_KEY=your_firecrawl_key_here
-GEMINI_API_KEY=your_gemini_api_key_here
+LLM_API_KEY=your_llm_api_key_here
+LLM_BASE_URL=https://api.vilao.ai/v1
+LLM_MODEL=jpt/gpt-5.6-luna
 ```
 
 Use your own API key. Never commit `.env` or expose API credentials in source code.
@@ -147,7 +151,18 @@ The required artifacts include:
 
 The BM25 index is built from the chunks file during application initialization. The ChromaDB collection must contain embeddings compatible with the configured embedding model.
 
-**Important:** The local data and vector index are not included in the repository. Follow the project's data preparation and indexing scripts to recreate them before starting the application.
+**Important:** The local data and vector index are not included in the repository. Recreate them with the commands below before starting the application. They need the packages from `requirements.txt`, `FIRECRAWL_API_KEY` in `.env`, and about 525 Firecrawl credits for 500 drugs.
+
+```bash
+python scripts/ingestion/collect_urls.py    # data/drug_urls.json
+python scripts/ingestion/scrape_drugs.py    # data/raw/
+python scripts/ingestion/clean_data.py      # data/processed/
+python scripts/ingestion/chunk_data.py      # data/chunks/chunks.jsonl
+python scripts/ingestion/check_chunks.py    # quality report
+python scripts/embedding/build_vector_db.py # data/vector_db/chroma/
+```
+
+The two crawl steps save their progress, so an interrupted run can simply be started again.
 
 ### 4. Build and Start the Application
 
@@ -254,9 +269,14 @@ HMKA includes evaluation scripts and tests for several components:
 - Hybrid retrieval and rank fusion
 - Reranker behavior
 - Context construction and prompt building
-- Medication filtering and product isolation
 - Out-of-scope query handling
 - API and database behavior
+
+Run the automated tests, which need no models, data, or API keys:
+
+```bash
+python -m pytest tests
+```
 
 Evaluation should distinguish retrieval performance from answer quality and out-of-scope detection.
 
@@ -269,7 +289,7 @@ Report quantitative metrics only alongside the test dataset, evaluation setup, a
 - Out-of-scope detection and retrieval filtering may produce false positives or false negatives.
 - The system is an information retrieval and question-answering prototype, not a clinical decision-support system.
 - Responses must not replace advice from qualified healthcare professionals.
-- Model downloads and Gemini API requests require internet connectivity; Gemini API usage may incur costs or quota limits.
+- Model downloads and LLM API requests require internet connectivity; LLM API usage may incur costs or quota limits.
 - The application has been tested locally with Docker. Public production deployment, authentication, rate limiting, and production-grade monitoring are not implied by the local setup.
 
 ## Future Improvements

@@ -36,7 +36,6 @@ frozenlist==1.8.0
 fsspec==2026.7.0
 future==1.0.0
 google-auth==2.60.0
-google-genai==2.28.0
 googleapis-common-protos==1.75.5
 greenlet==3.5.6
 grpcio==1.84.0
@@ -87,7 +86,7 @@ opentelemetry-semantic-conventions==0.66b0
 orjson==3.12.0
 overrides==7.7.0
 packaging==26.3
-paddlex==3.7.2
+# paddlex==3.7.2
 pandas==3.0.6
 peft==0.21.2
 pillow==12.3.0
@@ -112,10 +111,11 @@ Pygments==2.21.0
 pypdfium2==5.13.0
 PyPika==0.51.1
 pyproject_hooks==1.3.3
+pytest==9.2.0
 python-bidi==0.6.11
 python-dateutil==2.9.0.post0
 python-dotenv==1.2.4
-PyYAML==6.0.3
+PyYAML>=6.0.2
 rank-bm25==0.2.2
 referencing==0.37.0
 regex==2026.9.29
@@ -141,9 +141,9 @@ sympy==1.14.0
 tenacity==9.1.4
 threadpoolctl==3.7.0
 tokenizers==0.23.2
-torch==2.11.0+cu128
-torchaudio==2.11.0+cu128
-torchvision==0.26.0+cu128
+# torch==2.11.0+cu128
+# torchaudio==2.11.0+cu128
+# torchvision==0.26.0+cu128
 tqdm==4.70.1
 transformers==5.18.0
 truststore==0.10.4

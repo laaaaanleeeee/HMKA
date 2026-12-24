@@ -1,232 +1,54 @@
-import os
-import json
-import time
+"""Download every collected drug page as Markdown.
 
-from dotenv import load_dotenv
-from firecrawl import Firecrawl
+Files are named after the drug ID in the URL. Pages that already exist are
+skipped, so running the script again only retries what is missing.
+"""
 
-
-# CONFIG
-
-URL_FILE = "../data/drug_urls.json"
-RAW_DIR = "../data/raw"
-STATE_FILE = "../data/scrape_state.json"
-
-RETRY_DELAYS = [15, 30, 60]
-PAGE_DELAY = 15
-
-
-# SETUP
-
-load_dotenv()
-
-app = Firecrawl(
-    api_key=os.getenv("FIRECRAWL_API_KEY")
+from common import (
+    RAW_DIR,
+    create_client,
+    drug_id_from_url,
+    load_urls,
+    scrape_batch,
 )
 
-os.makedirs(RAW_DIR, exist_ok=True)
+BATCH_SIZE = 20
 
 
-# LOAD URLS
+def main():
+    urls = load_urls()
 
-with open(
-    URL_FILE,
-    "r",
-    encoding="utf-8"
-) as f:
+    if not urls:
+        raise SystemExit("No URLs found. Run collect_urls.py first.")
 
-    drug_urls = json.load(f)
+    RAW_DIR.mkdir(parents=True, exist_ok=True)
 
-print(
-    f"Total drug URLs: {len(drug_urls)}"
-)
+    def raw_file(url):
+        return RAW_DIR / f"{drug_id_from_url(url)}.md"
 
+    pending = [url for url in urls if not raw_file(url).exists()]
+    print(f"Total: {len(urls)} | Remaining: {len(pending)}", flush=True)
 
-# LOAD CHECKPOINT
+    client = create_client() if pending else None
 
-last_completed_index = -1
+    for start in range(0, len(pending), BATCH_SIZE):
+        batch = pending[start:start + BATCH_SIZE]
 
-if os.path.exists(STATE_FILE):
-
-    with open(
-        STATE_FILE,
-        "r",
-        encoding="utf-8"
-    ) as f:
-
-        state = json.load(f)
-
-    last_completed_index = state.get(
-        "last_completed_index",
-        -1
-    )
-
-    print(
-        f"Last completed index: "
-        f"{last_completed_index}"
-    )
-
-
-start_index = last_completed_index + 1
-
-
-# SCRAPE DRUG PAGES
-
-for index in range(
-    start_index,
-    len(drug_urls)
-):
-
-# for index in range(
-#     start_index,
-#     min(start_index + 3, len(drug_urls))
-# ):
-
-    url = drug_urls[index]
-
-    print("\n" + "=" * 60)
-    print(
-        f"Processing "
-        f"{index + 1}/{len(drug_urls)}"
-    )
-
-    print(f"URL: {url}")
-
-    result = None
-
-    # RETRY
-
-    for attempt in range(
-        len(RETRY_DELAYS) + 1
-    ):
-
-        try:
-
-            result = app.scrape(
-                url,
-                formats=["markdown"],
-                only_main_content=True
-            )
-
-            break
-
-        except Exception as e:
-
-            print(
-                f"Request failed "
-                f"(attempt {attempt + 1})"
-            )
-
-            print(f"Error: {e}")
-
-            if attempt < len(RETRY_DELAYS):
-
-                delay = RETRY_DELAYS[attempt]
-
-                print(
-                    f"Retrying after "
-                    f"{delay} seconds..."
+        for page in scrape_batch(client, batch, "markdown"):
+            if page.markdown and page.metadata.source_url in batch:
+                raw_file(page.metadata.source_url).write_text(
+                    page.markdown, encoding="utf-8"
                 )
 
-                time.sleep(delay)
+        saved = sum(raw_file(url).exists() for url in urls)
+        print(f"Saved {saved}/{len(urls)}", flush=True)
 
-            else:
+    missing = [url for url in urls if not raw_file(url).exists()]
+    print(f"Finished. Missing pages: {len(missing)}")
 
-                print(
-                    "\nMaximum retries reached."
-                )
-
-                print(
-                    "Progress has been saved."
-                )
-
-                exit(1)
-
-    # GET MARKDOWN
-
-    markdown = result.markdown
-
-    if not markdown:
-
-        print(
-            "Warning: Empty markdown."
-        )
-
-        continue
-
-    # CREATE FILE NAME
-
-    filename = (
-        f"drug_{index + 1:03d}.md"
-    )
-
-    filepath = os.path.join(
-        RAW_DIR,
-        filename
-    )
-
-    # SAVE RAW MARKDOWN
-
-    with open(
-        filepath,
-        "w",
-        encoding="utf-8"
-    ) as f:
-
-        f.write(markdown)
-
-    print(
-        f"Saved: {filepath}"
-    )
-
-    # SAVE CHECKPOINT
-
-    state = {
-        "last_completed_index": index,
-        "total_scraped": index + 1
-    }
-
-    with open(
-        STATE_FILE,
-        "w",
-        encoding="utf-8"
-    ) as f:
-
-        json.dump(
-            state,
-            f,
-            ensure_ascii=False,
-            indent=2
-        )
-
-    # RATE LIMIT PROTECTION
-
-    if index < len(drug_urls) - 1:
-
-        print(
-            f"Waiting {PAGE_DELAY} seconds..."
-        )
-
-        time.sleep(PAGE_DELAY)
+    for url in missing:
+        print(f"  {url}")
 
 
-# FINISHED
-
-print("\n" + "=" * 60)
-print("SCRAPING FINISHED")
-print("=" * 60)
-
-print(
-    f"Total scraped: "
-    f"{len(drug_urls)}"
-)
-
-# print(
-#     f"Total scraped: "
-#     f"{min(start_index + 3, len(drug_urls))}"
-# )
-
-print(
-    f"Raw data directory: "
-    f"{RAW_DIR}"
-)
+if __name__ == "__main__":
+    main()

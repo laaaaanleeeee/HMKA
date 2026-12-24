@@ -14,6 +14,8 @@ def normalize_section(text: str) -> str:
 
 
 class BGEReranker:
+    OVERDOSE_KEYWORDS = ("quá liều", "ngộ độc")
+
     SECTION_INTENTS = {
         "dosage": [
             "liều lượng và cách dùng",
@@ -100,6 +102,10 @@ class BGEReranker:
     def _detect_intent(self, query: str) -> str | None:
         query = unicodedata.normalize("NFC", query or "").casefold()
 
+        # "Quá liều" contains "liều" but is not a question about dosage.
+        if any(keyword in query for keyword in self.OVERDOSE_KEYWORDS):
+            return "overdose"
+
         best_intent = None
         best_score = 0
 
@@ -128,6 +134,7 @@ class BGEReranker:
                 "liều lượng",
                 "cách dùng",
             },
+            "overdose": {"quá liều"},
             "contraindication": {"chống chỉ định"},
             "side_effect": {
                 "tác dụng phụ",

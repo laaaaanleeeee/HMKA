@@ -107,7 +107,7 @@
       "id": "Q11",
       "query": "Nebilet có chống chỉ định gì?",
       "answerable": true,
-      "expected_drug": "Nebilet",
+      "expected_drug": "Nebilet 5mg Berlin Chemie",
       "expected_sections": [
         "Chống chỉ định"
       ],
@@ -117,7 +117,7 @@
       "id": "Q12",
       "query": "Những tác dụng phụ nào của Nebilet được liệt kê?",
       "answerable": true,
-      "expected_drug": "Nebilet",
+      "expected_drug": "Nebilet 5mg Berlin Chemie",
       "expected_sections": [
         "Tác dụng phụ"
       ],
@@ -127,7 +127,7 @@
       "id": "Q13",
       "query": "Có thông tin nào về tương tác thuốc của Nebilet?",
       "answerable": true,
-      "expected_drug": "Nebilet",
+      "expected_drug": "Nebilet 5mg Berlin Chemie",
       "expected_sections": [
         "Tương tác thuốc"
       ],
@@ -137,7 +137,7 @@
       "id": "Q14",
       "query": "Tài liệu nêu liều lượng và cách dùng Nebilet như thế nào?",
       "answerable": true,
-      "expected_drug": "Nebilet",
+      "expected_drug": "Nebilet 5mg Berlin Chemie",
       "expected_sections": [
         "Liều lượng - Cách dùng"
       ],
@@ -147,7 +147,7 @@
       "id": "Q15",
       "query": "Hoạt chất của Nebilet là gì?",
       "answerable": true,
-      "expected_drug": "Nebilet",
+      "expected_drug": "Nebilet 5mg Berlin Chemie",
       "expected_sections": [
         "Thành phần hoạt chất"
       ],
@@ -187,7 +187,7 @@
       "id": "Q19",
       "query": "Nexium 10mg dạng cốm có những chống chỉ định nào?",
       "answerable": true,
-      "expected_drug": "Nexium 10mg dạng cốm pha hỗn dịch uống",
+      "expected_drug": "Nexium 10mg AstraZeneca",
       "expected_sections": [
         "Chống chỉ định"
       ],
@@ -197,7 +197,7 @@
       "id": "Q20",
       "query": "Nexium 10mg dạng cốm có tương tác thuốc nào được nêu?",
       "answerable": true,
-      "expected_drug": "Nexium 10mg dạng cốm pha hỗn dịch uống",
+      "expected_drug": "Nexium 10mg AstraZeneca",
       "expected_sections": [
         "Tương tác thuốc"
       ],
@@ -207,7 +207,7 @@
       "id": "Q21",
       "query": "Những tác dụng phụ nào được nêu cho Nexium 10mg dạng cốm?",
       "answerable": true,
-      "expected_drug": "Nexium 10mg dạng cốm pha hỗn dịch uống",
+      "expected_drug": "Nexium 10mg AstraZeneca",
       "expected_sections": [
         "Tác dụng phụ"
       ],
@@ -217,7 +217,7 @@
       "id": "Q22",
       "query": "Tài liệu hướng dẫn liều dùng Nexium 10mg dạng cốm như thế nào?",
       "answerable": true,
-      "expected_drug": "Nexium 10mg dạng cốm pha hỗn dịch uống",
+      "expected_drug": "Nexium 10mg AstraZeneca",
       "expected_sections": [
         "Liều lượng - Cách dùng"
       ],

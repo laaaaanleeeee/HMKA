@@ -22,7 +22,7 @@ from src.reranking.reranker import BGEReranker
 
 from src.rag.context_builder import ContextBuilder
 from src.rag.prompt_builder import PromptBuilder
-from src.rag.llm import GeminiLLM
+from src.rag.llm import ChatLLM
 from src.rag.pipeline import RAGPipeline
 
 
@@ -167,7 +167,7 @@ def build_pipeline():
 
     context_builder = ContextBuilder()
     prompt_builder = PromptBuilder()
-    llm = GeminiLLM()
+    llm = ChatLLM()
 
     pipeline = RAGPipeline(
         hybrid_retriever=hybrid_retriever,

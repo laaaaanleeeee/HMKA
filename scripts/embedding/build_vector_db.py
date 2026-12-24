@@ -13,7 +13,7 @@ from src.retrieval.vector_store import ChromaVectorStore
 
 # CONFIG
 
-CHUNKS_PATH = Path("data/chunks/chunks.jsonl")
+CHUNKS_PATH = ROOT_DIR / "data" / "chunks" / "chunks.jsonl"
 
 BATCH_SIZE = 4
 
@@ -99,7 +99,7 @@ def main():
     print("\nInitializing ChromaDB...")
 
     vector_store = ChromaVectorStore(
-        persist_directory="data/vector_db/chroma",
+        persist_directory=str(ROOT_DIR / "data" / "vector_db" / "chroma"),
         collection_name="drug_chunks"
     )
 
@@ -107,6 +107,9 @@ def main():
         f"Existing documents: "
         f"{vector_store.count()}"
     )
+
+    # Rebuild from scratch: add() silently ignores IDs that already exist.
+    vector_store.reset()
 
     # Insert vectors
 

@@ -11,7 +11,7 @@ from src.retrieval.hybrid_retriever import HybridRetriever
 from src.reranking.reranker import BGEReranker
 from src.rag.context_builder import ContextBuilder
 from src.rag.prompt_builder import PromptBuilder
-from src.rag.llm import GeminiLLM
+from src.rag.llm import ChatLLM
 from src.rag.pipeline import RAGPipeline
 
 
@@ -81,7 +81,7 @@ def main():
     # 8. LLM
     # --------------------------------------------------
 
-    llm = GeminiLLM()
+    llm = ChatLLM()
 
     # --------------------------------------------------
     # 9. RAG pipeline
@@ -106,7 +106,7 @@ def main():
     result = pipeline.run(query)
 
     print("\n" + "=" * 70)
-    print("CONTEXT SENT TO GEMINI")
+    print("CONTEXT SENT TO LLM")
     print("=" * 70)
     print(result["context"])
 

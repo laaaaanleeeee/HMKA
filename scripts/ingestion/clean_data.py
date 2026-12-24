@@ -1,180 +1,82 @@
-import os
+"""Convert raw scraped Markdown into clean text files."""
+
 import re
 
+from common import PROCESSED_DIR, RAW_DIR
 
-RAW_DIR = "../data/raw"
-CLEAN_DIR = "../data/processed"
-
-
-STOP_SECTIONS = [
-    "## Hỗ trợ khách hàng",
-    "## Sản phẩm cùng hoạt chất",
-    "## Thuốc liên quan",
-    "### Chọn hình thức liên hệ",
-    "### Gửi đơn thuốc",
-    "### Bình luận",
-]
-
+# Everything from the first of these headings onwards is page furniture.
+STOP_SECTIONS = (
+    "Hỗ trợ khách hàng",
+    "Sản phẩm cùng hoạt chất",
+    "Thuốc liên quan",
+    "Chọn hình thức liên hệ",
+    "Gửi đơn thuốc",
+    "Bình luận",
+)
 
 REMOVE_EXACT_LINES = {
     "Tư vấn mua hàng",
     "Gửi đơn thuốc",
     "Sản xuất",
     "Đăng ký",
+    "Đã được kiểm duyệt",
 }
 
+STOP_PATTERN = re.compile(
+    rf"^#+\s+(?:{'|'.join(map(re.escape, STOP_SECTIONS))})(?:\s*\(\d+\))?\s*$",
+    re.MULTILINE,
+)
 
-def remove_markdown_links(text):
+IMAGE_PATTERN = re.compile(r"!\[[^\]]*\]\([^)]*\)")
 
-    pattern = r"\[([^\]]+)\]\([^)]+\)"
+# The label may span lines; the URL may be followed by a quoted title.
+LINK_PATTERN = re.compile(r"\[([^\[\]]*)\]\((?:https?:|/|tel:|#)[^)]*\)")
 
-    return re.sub(pattern, r"\1", text)
+LINE_BREAK_PATTERN = re.compile(r"\\?<br\s*/?>", re.IGNORECASE)
 
-
-def remove_html_tags(text):
-
-    return re.sub(r"<[^>]+>", "", text)
-
-
-def clean_line(line):
-    line = remove_markdown_links(line)
-
-    line = remove_html_tags(line)
-
-    line = line.replace("\\", "")
-
-    line = re.sub(r"[ \t]+", " ", line)
-
-    return line.strip()
+# Only real HTML tags. Medical text is full of comparisons such as
+# "ClCr <50ml/phút ... >30", which must never be treated as a tag.
+HTML_TAG_PATTERN = re.compile(
+    r"</?(?:a|b|i|u|p|s|em|strong|span|div|font|sup|sub|small|center|ul|ol|li"
+    r"|table|thead|tbody|tr|td|th|h[1-6]|img|hr)(?:\s+[a-z-]+=[^<>]*)?\s*/?>",
+    re.IGNORECASE,
+)
 
 
-def clean_markdown(text):
-    lines = text.splitlines()
+def clean_markdown(text: str) -> str:
+    stop = STOP_PATTERN.search(text)
+    if stop:
+        text = text[:stop.start()]
 
-    cleaned_lines = []
-
-    for line in lines:
-
-        stripped = line.strip()
-
-        if stripped in STOP_SECTIONS:
-            break
-
-        if re.match(r"!\[.*\]\(.*\)", stripped):
-            continue
-
-        if stripped in REMOVE_EXACT_LINES:
-            continue
-
-        cleaned_line = clean_line(line)
-
-        cleaned_lines.append(cleaned_line)
-
-    result = []
-
-    previous_blank = False
-
-    for line in cleaned_lines:
-
-        if line == "":
-            if previous_blank:
-                continue
-
-            previous_blank = True
-            result.append(line)
-
-        else:
-            previous_blank = False
-            result.append(line)
-
-    cleaned_text = "\n".join(result)
-
-    cleaned_text = cleaned_text.strip()
-
-    return cleaned_text
-
-
-def clean_file(filename):
-    input_path = os.path.join(
-        RAW_DIR,
-        filename
+    text = IMAGE_PATTERN.sub("", text)
+    text = LINK_PATTERN.sub(
+        lambda match: re.sub(r"\\?\s*\n\s*\\?", " ", match.group(1)),
+        text,
     )
+    text = LINE_BREAK_PATTERN.sub(" ", text)
+    text = HTML_TAG_PATTERN.sub("", text)
+    text = text.replace("\\", "")
 
-    output_path = os.path.join(
-        CLEAN_DIR,
-        filename
-    )
+    lines = [
+        re.sub(r"[ \t\u00a0]+", " ", line).strip()
+        for line in text.splitlines()
+    ]
+    lines = [line for line in lines if line not in REMOVE_EXACT_LINES]
 
-    with open(
-        input_path,
-        "r",
-        encoding="utf-8"
-    ) as f:
-        raw_text = f.read()
-
-    cleaned_text = clean_markdown(raw_text)
-
-    with open(
-        output_path,
-        "w",
-        encoding="utf-8"
-    ) as f:
-        f.write(cleaned_text)
-
-    print(f"Cleaned: {filename}")
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
 
 
 def main():
+    PROCESSED_DIR.mkdir(parents=True, exist_ok=True)
+    raw_files = sorted(RAW_DIR.glob("*.md"))
 
-    os.makedirs(
-        CLEAN_DIR,
-        exist_ok=True
-    )
-
-    files = sorted(
-        filename
-        for filename in os.listdir(RAW_DIR)
-        if filename.lower().endswith(".md")
-    )
-
-    print("=" * 60)
-    print("CLEANING MEDICINE DATA")
-    print("=" * 60)
-
-    print(f"Raw files found: {len(files)}")
-    print()
-
-    for filename in files:
-
-        input_path = os.path.join(
-            RAW_DIR,
-            filename
+    for path in raw_files:
+        (PROCESSED_DIR / path.name).write_text(
+            clean_markdown(path.read_text(encoding="utf-8")),
+            encoding="utf-8",
         )
 
-        if not os.path.isfile(input_path):
-            continue
-
-        clean_file(filename)
-
-    cleaned_files = [
-        filename
-        for filename in os.listdir(CLEAN_DIR)
-        if filename.lower().endswith(".md")
-    ]
-
-    print()
-    print("=" * 60)
-    print("CLEANING FINISHED")
-    print("=" * 60)
-
-    print(f"Raw files:     {len(files)}")
-    print(f"Cleaned files: {len(cleaned_files)}")
-    print(f"Output:        {CLEAN_DIR}")
-
-    if len(files) == len(cleaned_files):
-        print("Status:        SUCCESS - all files cleaned")
-    else:
-        print("Status:        WARNING - file count mismatch")
+    print(f"Cleaned {len(raw_files)} files -> {PROCESSED_DIR}")
 
 
 if __name__ == "__main__":

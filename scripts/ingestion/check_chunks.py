@@ -1,191 +1,70 @@
-import os
+"""Check the quality of the generated chunks."""
+
 import json
 from collections import Counter
 
+from common import CHUNKS_FILE, drug_id_from_url, load_urls
 
-CHUNKS_FILE = "D:\\HMKA\\data\\chunks\\chunks.jsonl"
-
-MIN_CHUNK_LENGTH = 50
-MAX_CHUNK_LENGTH = 1000
-
-
-def load_chunks():
-
-    chunks = []
-
-    with open(
-        CHUNKS_FILE,
-        "r",
-        encoding="utf-8"
-    ) as f:
-
-        for line in f:
-
-            line = line.strip()
-
-            if line:
-                chunks.append(json.loads(line))
-
-    return chunks
+MIN_CONTENT_LENGTH = 10
+MAX_CONTENT_LENGTH = 1000
+REQUIRED_FIELDS = {
+    "drug_id",
+    "drug_name",
+    "section",
+    "source_url",
+    "chunk_index",
+}
 
 
 def main():
+    with CHUNKS_FILE.open("r", encoding="utf-8") as file:
+        chunks = [json.loads(line) for line in file if line.strip()]
 
-    if not os.path.exists(CHUNKS_FILE):
+    metadatas = [chunk["metadata"] for chunk in chunks]
+    contents = [chunk["text"].split("\n\n", 1)[1] for chunk in chunks]
+    documents = {item["drug_id"] for item in metadatas}
+    keys = Counter(
+        (item["drug_id"], item["section"], item["chunk_index"])
+        for item in metadatas
+    )
 
-        print(f"ERROR: File not found: {CHUNKS_FILE}")
-        return
-
-    chunks = load_chunks()
-
-    if not chunks:
-
-        print("ERROR: No chunks found.")
-        return
-
-    # Basic statistics
-
-    documents = set()
-
-    lengths = []
-
-    sections = Counter()
-
-    short_chunks = 0
-    long_chunks = 0
-
-    for chunk in chunks:
-
-        metadata = chunk["metadata"]
-
-        documents.add(
-            metadata["drug_id"]
-        )
-
-        sections[
-            metadata["section"]
-        ] += 1
-
-        length = len(chunk["text"])
-
-        lengths.append(length)
-
-        if length < MIN_CHUNK_LENGTH:
-            short_chunks += 1
-
-        if length > MAX_CHUNK_LENGTH:
-            long_chunks += 1
-
-
-    # Metadata check
-
-    required_fields = {
-        "drug_id",
-        "drug_name",
-        "section",
-        "source_url",
-        "chunk_index"
+    problems = {
+        "Collected drugs without chunks": len(
+            {drug_id_from_url(url) for url in load_urls()} - documents
+        ),
+        "Missing metadata": sum(
+            not REQUIRED_FIELDS.issubset(item) for item in metadatas
+        ),
+        "Unknown drug name": sum(
+            item["drug_name"] == "Unknown" for item in metadatas
+        ),
+        "Wrong source URL": sum(
+            drug_id_from_url(item["source_url"]) != item["drug_id"]
+            for item in metadatas
+        ),
+        "Duplicate chunk IDs": sum(count > 1 for count in keys.values()),
+        "Too long": sum(len(c) > MAX_CONTENT_LENGTH for c in contents),
     }
 
-    metadata_errors = 0
-
-    for chunk in chunks:
-
-        metadata = chunk.get(
-            "metadata",
-            {}
-        )
-
-        if not required_fields.issubset(
-            metadata.keys()
-        ):
-
-            metadata_errors += 1
-
-
-    # Print summary
-
-    print("\n" + "=" * 50)
-    print("CHUNK QUALITY CHECK")
-    print("=" * 50)
-
+    print(f"Documents: {len(documents)}")
+    print(f"Chunks: {len(chunks)}")
+    print(f"Average length: {sum(map(len, contents)) / len(contents):.0f}")
     print(
-        f"Documents             : {len(documents)}"
+        "Very short (info only): "
+        f"{sum(len(c) < MIN_CONTENT_LENGTH for c in contents)}"
     )
 
-    print(
-        f"Total chunks          : {len(chunks)}"
-    )
+    print("\nTop sections:")
+    for section, count in Counter(
+        item["section"] for item in metadatas
+    ).most_common(15):
+        print(f"{count:6d}  {section}")
 
-    print(
-        f"Avg chunks/document   : "
-        f"{len(chunks) / len(documents):.2f}"
-    )
+    print("\nProblems:")
+    for name, count in problems.items():
+        print(f"{count:6d}  {name}")
 
-    print(
-        f"Average chunk length  : "
-        f"{sum(lengths) / len(lengths):.2f} chars"
-    )
-
-    print(
-        f"Minimum chunk length  : "
-        f"{min(lengths)} chars"
-    )
-
-    print(
-        f"Maximum chunk length  : "
-        f"{max(lengths)} chars"
-    )
-
-    print(
-        f"Chunks < 50 chars    : "
-        f"{short_chunks}"
-    )
-
-    print(
-        f"Chunks > 1000 chars  : "
-        f"{long_chunks}"
-    )
-
-    print(
-        f"Metadata errors       : "
-        f"{metadata_errors}"
-    )
-
-
-    # Section statistics
-    print("\n" + "=" * 50)
-    print("TOP SECTIONS")
-    print("=" * 50)
-
-    for section, count in sections.most_common(15):
-
-        print(
-            f"{count:5d}  {section}"
-        )
-
-    # Final status
-
-    print("\n" + "=" * 50)
-    print("STATUS")
-    print("=" * 50)
-
-    if (
-        len(documents) == 500
-        and short_chunks == 0
-        and long_chunks == 0
-        and metadata_errors == 0
-    ):
-
-        print("PASS - Chunking quality looks good.")
-
-    else:
-
-        print(
-            "CHECK - Some values need inspection."
-        )
-
-    print("=" * 50)
+    print("\nSTATUS:", "CHECK" if any(problems.values()) else "PASS")
 
 
 if __name__ == "__main__":

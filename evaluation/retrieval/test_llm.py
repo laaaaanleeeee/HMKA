@@ -4,13 +4,13 @@ from pathlib import Path
 ROOT_DIR = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT_DIR))
 
-from src.rag.llm import GeminiLLM
+from src.rag.llm import ChatLLM
 
 
 def main():
 
     print("=" * 70)
-    print("GEMINI LLM TEST")
+    print("LLM TEST")
     print("=" * 70)
 
     context = """
@@ -45,7 +45,7 @@ QUESTION:
 ANSWER:
 """
 
-    llm = GeminiLLM()
+    llm = ChatLLM()
 
     answer = llm.generate(prompt)
 
