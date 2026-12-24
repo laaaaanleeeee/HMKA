@@ -2,6 +2,7 @@ import logging
 import re
 import unicodedata
 
+from src.rag import safety
 from src.retrieval.drug_catalog import DrugCatalog, strip_accents, tokenize
 
 logger = logging.getLogger(__name__)
@@ -42,30 +43,9 @@ class RAGPipeline:
         "Không tìm thấy thông tin này trong tài liệu được cung cấp."
     )
 
-    # Added by code, not by the LLM, so that it can never be left out.
-    EMERGENCY_TEXT = (
-        "⚠️ Nếu bạn hoặc người bên cạnh có thể đã dùng thuốc quá liều, bị "
-        "ngộ độc hoặc có dấu hiệu nguy hiểm (khó thở, sưng mặt hoặc họng, "
-        "co giật, lơ mơ, ngất), hãy gọi 115 hoặc đến cơ sở y tế gần nhất "
-        "ngay. Mang theo vỏ hộp thuốc đã dùng."
-    )
-
-    EMERGENCY_KEYWORDS = (
-        "quá liều",
-        "ngộ độc",
-        "uống nhầm",
-        "uống quá nhiều",
-        "tự tử",
-        "sốc phản vệ",
-        "phản vệ",
-        "khó thở",
-        "co giật",
-        "bất tỉnh",
-        "hôn mê",
-        "ngất",
-        "ngất xỉu",
-        "cấp cứu",
-    )
+    # Added by code, not by the LLM, so that they can never be left out.
+    EMERGENCY_TEXT = safety.EMERGENCY_TEXT
+    CRISIS_TEXT = safety.CRISIS_TEXT
 
     INTENT_SECTIONS = {
         "overdose": (
@@ -161,6 +141,7 @@ class RAGPipeline:
         prompt_builder,
         llm,
         query_rewriter=None,
+        safety_checker=None,
         candidate_k: int = 50,
         top_k: int = 5,
         min_score: float = -4.0,
@@ -171,6 +152,7 @@ class RAGPipeline:
         self.prompt_builder = prompt_builder
         self.llm = llm
         self.query_rewriter = query_rewriter
+        self.safety_checker = safety_checker
         self.candidate_k = candidate_k
         self.top_k = top_k
         # Lowest reranker score accepted when no known drug is named. On the
@@ -195,50 +177,107 @@ class RAGPipeline:
             "context": "",
         }
 
-    @classmethod
-    def is_emergency(cls, query: str) -> bool:
-        return bool(_find_keywords(query, cls.EMERGENCY_KEYWORDS))
-
     def run(
         self,
         query: str,
         history: list[dict] | None = None,
     ) -> dict:
-        # Without this, "quá liều" in an earlier warning could leak into
-        # the rewritten question.
+        history = history or []
+
+        if safety.is_self_harm(query):
+            return self._crisis_result(query, query)
+
+        # The answer shows a crisis that only the LLM check noticed.
+        in_crisis = any(
+            safety.CRISIS_ANSWER in message["content"]
+            or (
+                message["role"] == "user"
+                and safety.is_self_harm(message["content"])
+            )
+            for message in history
+        )
         history = [
-            {
-                **message,
-                "content": message["content"]
-                .replace(self.EMERGENCY_TEXT, "")
-                .strip(),
-            }
-            for message in history or []
+            {**message, "content": self._without_warnings(message["content"])}
+            for message in history
         ]
+        search_query = self._rewrite(query, history)
 
-        result = self._answer(query, history)
-
-        if self.is_emergency(query) or self.is_emergency(
-            result["rewritten_query"]
+        # "Thế amitriptylin thì sao?" may only now show what is asked.
+        if safety.is_self_harm(search_query) or (
+            in_crisis
+            and (
+                safety.asks_amount(query)
+                or safety.asks_amount(search_query)
+            )
         ):
-            result["answer"] = f"{self.EMERGENCY_TEXT}\n\n{result['answer']}"
+            return self._crisis_result(query, search_query)
+
+        emergency = safety.is_emergency(query) or safety.is_emergency(
+            search_query
+        )
+
+        if not emergency:
+            level = self._check_safety(query, search_query)
+
+            if level == safety.SafetyChecker.CRISIS:
+                return self._crisis_result(query, search_query)
+
+            emergency = level == safety.SafetyChecker.EMERGENCY
+
+        result = self._answer(query, search_query)
+        warning = None
+
+        if in_crisis or safety.mentions_self_harm(query):
+            warning = self.CRISIS_TEXT
+        elif emergency:
+            warning = self.EMERGENCY_TEXT
+
+        if warning:
+            result["answer"] = f"{warning}\n\n{result['answer']}"
 
         return result
 
-    def _answer(self, query: str, history: list[dict]) -> dict:
-        search_query = query
+    def _check_safety(self, query: str, search_query: str) -> str | None:
+        """Ask the LLM, except for plain look-ups of a known drug."""
+        if self.safety_checker is None or (
+            safety.is_plain_lookup(query)
+            and self.drug_catalog.match(search_query).groups
+        ):
+            return None
 
-        if self.query_rewriter is not None and history:
-            search_query = self.query_rewriter.rewrite(
-                query=query,
-                history=history,
-            )
+        question = query
+        if search_query != query:
+            question = f"{query}\n(Nghĩa đầy đủ: {search_query})"
 
-        logger.info(
-            "RAG started: history=%s, query_length=%d",
-            bool(history),
-            len(search_query),
-        )
+        return self.safety_checker.check(question)
+
+    def _crisis_result(self, query: str, search_query: str) -> dict:
+        """Offer help without searching or calling the LLM."""
+        logger.info("RAG skipped: possible self-harm")
+        return {
+            **self._refusal_result(query, search_query),
+            "answer": f"{self.CRISIS_TEXT}\n\n{safety.CRISIS_ANSWER}",
+        }
+
+    def _without_warnings(self, text: str) -> str:
+        # Otherwise "quá liều" in an earlier warning could leak into the
+        # rewritten question.
+        for warning in (
+            self.EMERGENCY_TEXT,
+            self.CRISIS_TEXT,
+            safety.CRISIS_ANSWER,
+        ):
+            text = text.replace(warning, "")
+        return text.strip()
+
+    def _rewrite(self, query: str, history: list[dict]) -> str:
+        if self.query_rewriter is None or not history:
+            return query
+
+        return self.query_rewriter.rewrite(query=query, history=history)
+
+    def _answer(self, query: str, search_query: str) -> dict:
+        logger.info("RAG started: query_length=%d", len(search_query))
 
         match = self.drug_catalog.match(search_query)
 

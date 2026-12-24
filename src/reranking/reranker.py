@@ -1,5 +1,6 @@
 
 import re
+import threading
 import unicodedata
 
 from FlagEmbedding import FlagReranker
@@ -14,6 +15,10 @@ def normalize_section(text: str) -> str:
 
 
 class BGEReranker:
+    # FlagReranker moves and converts its model on every call. Two calls at
+    # once crash the whole process, so only one may run at a time.
+    _lock = threading.Lock()
+
     OVERDOSE_KEYWORDS = ("quá liều", "ngộ độc")
 
     SECTION_INTENTS = {
@@ -53,8 +58,15 @@ class BGEReranker:
         self,
         model_name: str = "BAAI/bge-reranker-v2-m3",
         use_fp16: bool = True,
+        batch_size: int = 8,
     ):
-        self.model = FlagReranker(model_name, use_fp16=use_fp16)
+        # The library default of 128 overflows a 4 GB GPU, which made one
+        # question take over 10 seconds instead of under 1.
+        self.model = FlagReranker(
+            model_name,
+            use_fp16=use_fp16,
+            batch_size=batch_size,
+        )
 
     def rerank(
         self,
@@ -68,7 +80,9 @@ class BGEReranker:
             return []
 
         pairs = [[query, item["text"]] for item in candidates]
-        scores = self.model.compute_score(pairs, normalize=False)
+
+        with self._lock:
+            scores = self.model.compute_score(pairs, normalize=False)
 
         if not isinstance(scores, list):
             scores = [scores]

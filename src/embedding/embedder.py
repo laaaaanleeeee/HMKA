@@ -1,7 +1,12 @@
+import threading
+
 from sentence_transformers import SentenceTransformer
 
 
 class BGEEmbedder:
+    # The API answers several questions at once but shares one model.
+    _lock = threading.Lock()
+
     def __init__(
         self,
         model_name: str = "BAAI/bge-m3",
@@ -26,8 +31,9 @@ class BGEEmbedder:
         )
 
     def encode_query(self, query: str):
-        return self.model.encode(
-            query,
-            normalize_embeddings=True,
-            convert_to_numpy=True
-        )
+        with self._lock:
+            return self.model.encode(
+                query,
+                normalize_embeddings=True,
+                convert_to_numpy=True
+            )

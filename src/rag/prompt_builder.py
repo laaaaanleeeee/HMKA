@@ -24,6 +24,9 @@ class PromptBuilder:
     10. Nếu câu hỏi có nhiều ý, trả lời lần lượt từng ý. Ý nào CONTEXT
     không có thông tin thì nói rõ là không tìm thấy cho riêng ý đó.
     11. Trả lời bằng tiếng Việt, ngắn gọn, rõ ràng và trực tiếp.
+    12. Không nêu số viên hoặc liều có thể gây tử vong, kể cả khi CONTEXT
+    có. Nếu người dùng đã uống quá nhiều thuốc, khuyên họ gọi 115 hoặc đến
+    cơ sở y tế ngay.
     """
     
     def build(
