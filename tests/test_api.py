@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 
 from src.database import database
+from src.database.models import Message
 
 
 @pytest.fixture
@@ -96,3 +97,28 @@ def test_times_are_utc_and_in_order(client):
     assert created.utcoffset() == timedelta(0)
     assert created <= updated
     assert abs(datetime.now(timezone.utc) - updated) < timedelta(minutes=1)
+
+
+def test_deleted_conversation_is_gone(client):
+    conversation_id = client.post(
+        "/api/v1/chat", json={"query": "Xin chào"}
+    ).json()["conversation_id"]
+    url = f"/api/v1/conversations/{conversation_id}"
+
+    assert client.delete(url).status_code == 204
+    assert client.get(url).status_code == 404
+    assert client.delete(url).status_code == 404
+
+    with database.SessionLocal() as session:
+        assert session.query(Message).count() == 0
+
+
+def test_chat_page_is_served_without_hiding_the_api(client):
+    page = client.get("/")
+
+    assert page.status_code == 200
+    assert "Tra cứu thông tin thuốc" in page.text
+    assert client.get("/app.js").status_code == 200
+    assert client.get("/style.css").status_code == 200
+    assert client.get("/health").json() == {"status": "ok"}
+    assert client.get("/docs").status_code == 200

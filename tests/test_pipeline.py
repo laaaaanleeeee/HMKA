@@ -194,6 +194,14 @@ def test_detect_intents(query, intents):
     assert RAGPipeline.detect_intents(query) == intents
 
 
+def test_llm_refusal_cites_no_sources(pipeline):
+    pipeline.llm.generate = lambda prompt: RAGPipeline.REFUSAL_TEXT
+    result = pipeline.run("Nebilet giá bao nhiêu?")
+
+    assert result["answer"] == RAGPipeline.REFUSAL_TEXT
+    assert result["results"] == []
+
+
 # Only one part of a two-part question was answered.
 
 def test_both_parts_of_a_question_are_covered(pipeline):
