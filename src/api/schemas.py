@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 from typing import Annotated
 from uuid import UUID
 
-from pydantic import AfterValidator, BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field, StringConstraints
 
 
 def _as_utc(value: datetime) -> datetime:
@@ -14,11 +14,15 @@ UtcDatetime = Annotated[datetime, AfterValidator(_as_utc)]
 
 
 class ChatRequest(BaseModel):
-    query: str = Field(
-        min_length=1,
-        max_length=500,
-        description="User's medication-related question",
-    )
+    # Spaces are removed first, so a blank question is rejected (422).
+    query: Annotated[
+        str,
+        StringConstraints(
+            strip_whitespace=True,
+            min_length=1,
+            max_length=500,
+        ),
+    ] = Field(description="User's medication-related question")
     conversation_id: UUID | None = Field(
         default=None,
         description="ID of an existing conversation, if available",

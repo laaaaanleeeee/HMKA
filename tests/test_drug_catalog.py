@@ -12,6 +12,8 @@ DRUGS = {
     "telfadin": ("Danapha-Telfadin 60mg", "Fexofenadine"),
     "sulpirid": ("Sulpirid 50mg Danapha", "Sulpiride"),
     "alverin": ("Alverin citrat 40mg Danapha", "Alverine"),
+    "medrol": ("Medrol 4mg", "Methylprednisolone"),
+    "solumedrol": ("Solu-Medrol 125mg", "Methylprednisolone"),
     "amlor": ("Amlor 5mg Pfizer", "Amlodipine"),
 }
 
@@ -46,8 +48,11 @@ def catalog():
         ("no spa uống khi nào", {"nospa"}),
         ("Nospa uống khi nào", {"nospa"}),
         ("Telfadin là gì?", {"telfadin"}),
-        # The question is about the brand, not about the other substance.
-        ("Arcoxia có tương tác với amlodipine không?", {"arcoxia"}),
+        # A brand and another substance: the question is about both.
+        ("Arcoxia có tương tác với amlodipine không?", {"arcoxia", "amlor"}),
+        # A brand and its own ingredient: only the brand is meant.
+        ("Arcoxia (etoricoxib) là gì?", {"arcoxia"}),
+        ("Medsolu 16 mg methylprednisolone", {"medsolu16"}),
     ],
 )
 def test_finds_named_drug(catalog, query, expected):
@@ -76,3 +81,75 @@ def test_reports_unknown_names_but_not_vietnamese_words(catalog):
 def test_separates_two_named_drugs(catalog):
     groups = catalog.match("Arcoxia và Amlor dùng chung được không?").groups
     assert sorted(map(sorted, groups)) == [["amlor"], ["arcoxia"]]
+
+
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        ("No-spa bà bầu uống được không?", [["nospa"]]),
+        ("Solu-Medrol dùng thế nào?", [["solumedrol"]]),
+        ("Medrol dùng thế nào?", [["medrol"]]),
+        ("Medrol và Solu-Medrol khác gì?", [["medrol"], ["solumedrol"]]),
+    ],
+)
+def test_one_name_is_not_taken_for_two_drugs(catalog, query, expected):
+    assert sorted(map(sorted, catalog.match(query).groups)) == expected
+
+
+@pytest.mark.parametrize(
+    ("word", "expected"),
+    [
+        ("arcoxai", ["Arcoxia"]),  # swapped letters
+        ("telfadim", ["Telfadin"]),
+        ("amlodipon", ["Amlodipin"]),
+        ("panadol", []),  # a real drug that is not in the data
+        ("zzzzzz", []),
+    ],
+)
+def test_suggests_names_with_a_typing_mistake(catalog, word, expected):
+    assert catalog.suggest(word) == expected
+
+
+def test_composition_lists_every_ingredient_with_its_amount():
+    catalog = DrugCatalog(
+        documents=[
+            "| Tên hoạt chất | Hàm lượng |\n| --- | --- |\n"
+            "| Enalapril Chính | 10mg |\n| Hydrochlorothiazide | - |"
+        ],
+        metadatas=[
+            {
+                "drug_id": "ebitac",
+                "drug_name": "Ebitac 25",
+                "section": "Thành phần hoạt chất",
+            }
+        ],
+    )
+    assert catalog.compositions["ebitac"] == [
+        "Enalapril (10mg)",
+        "Hydrochlorothiazide",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("summary", "expected"),
+    [
+        ("Thành phần\n\nDầu quả bơ và dầu đậu nành", []),
+        ("Thành phần\n\nAbacavir sulfate 300mg", ["Abacavir"]),
+    ],
+)
+def test_wrong_default_ingredient_of_the_website_is_ignored(summary, expected):
+    sections = {
+        "Thành phần hoạt chất": "| Tên hoạt chất | Hàm lượng |\n| Abacavir | - |",
+        "Thông tin nhanh": summary,
+    }
+    catalog = DrugCatalog(
+        documents=list(sections.values()),
+        metadatas=[
+            {"drug_id": "x", "drug_name": "Piascledine", "section": section}
+            for section in sections
+        ],
+    )
+    assert catalog.compositions.get("x", []) == expected
+    assert bool(catalog.match("Thuốc nào chứa abacavir?").groups) is bool(
+        expected
+    )

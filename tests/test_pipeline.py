@@ -13,6 +13,7 @@ from src.rag.pipeline import RAGPipeline
 from src.rag.prompt_builder import PromptBuilder
 from src.rag.safety import SafetyChecker
 from src.reranking.reranker import BGEReranker
+from src.retrieval.drug_catalog import DrugCatalog
 
 ARCOXIA = "Arcoxia 90mg Frosst Iberica"
 NEBILET = "Nebilet 5mg Berlin Chemie"
@@ -354,3 +355,260 @@ def test_crisis_noticed_by_the_llm_check_is_remembered(pipeline):
     pipeline.run("Nebilet uống mấy viên?", history)
 
     assert pipeline.llm.prompts == []
+
+
+# Questions about two drugs lost a warning or whole sections of one drug.
+
+def add_chunks(pipeline, chunks):
+    """Add passages of other drugs, with one ingredient table per drug."""
+    index = pipeline.hybrid_retriever.bm25_retriever
+    for drug, section, text in chunks:
+        index.documents.append(f"Thuốc: {drug}\nPhần: {section}\n\n{text}")
+        index.metadatas.append(
+            {
+                "drug_id": drug,
+                "drug_name": drug,
+                "section": section,
+                "source_url": f"https://example.com/{drug}",
+                "chunk_index": 0,
+            }
+        )
+    pipeline.drug_catalog = DrugCatalog(index.documents, index.metadatas)
+
+
+def ingredient(name):
+    return f"| Tên hoạt chất | Hàm lượng |\n| {name} Chính | 1mg |"
+
+
+ASPIRIN = "Aspirin pH8 500mg"
+ASPIRIN_CHUNKS = [
+    (ASPIRIN, "Thành phần hoạt chất", ingredient("Aspirin")),
+    (ASPIRIN, "Thận trọng lúc dùng Aspirin", "Không kết hợp với NSAID."),
+    (ASPIRIN, "Bảo quản", "Nơi khô ráo."),
+]
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "Arcoxia và Aspirin uống chung được không?",
+        "Đang dùng Arcoxia, uống thêm aspirin có sao không?",
+        "Arcoxia có tương tác với aspirin không?",
+        "arcoxia va aspirin uong chung duoc khong",
+    ],
+)
+def test_warning_of_the_other_drug_is_found(pipeline, query):
+    add_chunks(pipeline, ASPIRIN_CHUNKS)
+    sections = found(pipeline.run(query))
+
+    assert (ASPIRIN, "Thận trọng lúc dùng Aspirin") in sections
+    assert (ASPIRIN, "Bảo quản") not in sections
+    assert "Không kết hợp với NSAID." in pipeline.llm.prompts[0]
+
+
+def test_comparison_covers_every_topic_of_both_drugs(pipeline):
+    pipeline.top_k = 1
+    sections = set(found(pipeline.run("So sánh Nebilet và Vastarel")))
+
+    assert sections == {
+        (NEBILET, "Liều lượng - Cách dùng"),
+        (NEBILET, "Tương tác thuốc"),
+        (NEBILET, "Tác dụng phụ"),
+        (VASTAREL, "Liều lượng - Cách dùng"),
+        (VASTAREL, "Tương tác thuốc"),
+    }
+
+
+def test_comparison_of_one_topic_stays_on_that_topic(pipeline):
+    result = pipeline.run("Liều dùng Nebilet và Vastarel khác nhau thế nào?")
+
+    assert set(found(result)) == {
+        (NEBILET, "Liều lượng - Cách dùng"),
+        (VASTAREL, "Liều lượng - Cách dùng"),
+    }
+
+
+def test_variants_of_one_brand_are_compared(pipeline):
+    add_chunks(
+        pipeline,
+        [
+            ("Medrol 4mg", "Chỉ định", "Viêm."),
+            ("Medrol 16mg", "Chỉ định", "Viêm nặng."),
+        ],
+    )
+    result = pipeline.run("Medrol 16mg khác gì Medrol 4mg?")
+
+    assert {drug for drug, _ in found(result)} == {"Medrol 4mg", "Medrol 16mg"}
+
+
+def test_each_drug_is_searched_on_its_own(pipeline):
+    searched = []
+    retrieve = pipeline.hybrid_retriever.retrieve
+
+    def spy(query, n_results, candidate_k, drug_ids=None):
+        searched.append(drug_ids)
+        return retrieve(query, n_results, candidate_k, drug_ids)
+
+    pipeline.hybrid_retriever.retrieve = spy
+    pipeline.run("So sánh Nebilet và Vastarel")
+
+    assert sorted(map(sorted, searched)) == [[NEBILET], [VASTAREL]]
+
+
+def test_overdose_of_two_drugs_gets_no_other_topic(pipeline):
+    result = pipeline.run("Quá liều Nebilet và Vastarel cùng lúc thì sao?")
+
+    assert found(result) == [(NEBILET, "Quá liều")]
+
+
+def test_large_group_is_also_searched_topic_by_topic(pipeline):
+    add_chunks(
+        pipeline,
+        [
+            (f"Para {number}", "Thành phần hoạt chất", ingredient("Paracetamol"))
+            for number in range(5)
+        ],
+    )
+    searched = []
+    pipeline.hybrid_retriever.retrieve = (
+        lambda query, n_results, candidate_k, drug_ids=None: searched.append(
+            (query, len(drug_ids))
+        )
+        or []
+    )
+    question = "So sánh paracetamol và Nebilet"
+    pipeline.run(question)
+
+    assert (f"chống chỉ định: {question}", 5) in searched
+    assert [size for _, size in searched].count(1) == 1
+
+
+def test_prompt_warns_about_a_shared_ingredient():
+    assert "cùng một hoạt chất" in PromptBuilder().build("", "")
+
+
+# Lists named only a few of the drugs in the data.
+
+def test_list_covers_many_drugs_and_admits_it_may_be_incomplete(pipeline):
+    names = [f"Hapres{letter}" for letter in "abcdefghijkl"]
+    add_chunks(
+        pipeline,
+        [
+            chunk
+            for name in names
+            for chunk in (
+                (name, "Chỉ định", "Điều trị cao huyết áp."),
+                (name, "Tương tác thuốc", "Thuốc trị cao huyết áp khác."),
+            )
+        ],
+    )
+    pipeline.llm.generate = lambda prompt: "Hapresa và Hapresb"
+    result = pipeline.run("Có những thuốc trị cao huyết áp nào?")
+
+    # Every drug reached the prompt, but only the ones named are cited.
+    assert found(result) == [("Hapresa", "Chỉ định"), ("Hapresb", "Chỉ định")]
+    assert all(f"Tên thuốc: {name}\n" in result["context"] for name in names)
+    assert "Thuốc trị cao huyết áp khác." not in result["context"]
+    assert result["answer"].endswith(RAGPipeline.LIST_NOTE)
+
+
+def test_list_by_ingredient_covers_every_drug(pipeline):
+    names = [f"Zolpara{letter}" for letter in "abcdefgh"]
+    add_chunks(
+        pipeline,
+        [
+            (name, "Thành phần hoạt chất", ingredient("Paracetamol"))
+            for name in names
+        ],
+    )
+    result = pipeline.run("Thuốc nào chứa paracetamol?")
+
+    assert {drug for drug, _ in found(result)} == set(names)
+    assert RAGPipeline.LIST_NOTE not in result["answer"]
+
+
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        ("Thuốc dị ứng nào?", True),
+        ("Thuốc trị cao huyết áp có những loại nào?", True),
+        ("thuoc nao tri tieu duong", True),
+        ("Bị ho uống thuốc gì?", False),
+        ("Nebilet kỵ thuốc nào?", False),
+        ("Thuốc nào có tác dụng phụ là ho?", False),
+    ],
+)
+def test_asks_for_list(pipeline, query, expected):
+    groups, topics = pipeline._plan(
+        query, pipeline.drug_catalog.match(query).groups
+    )
+    assert pipeline._asks_for_list(query, groups, topics) is expected
+
+
+# Combination drugs were described by their main ingredient only.
+
+def test_every_ingredient_reaches_the_prompt(pipeline):
+    table = f"{ingredient('Enalapril')}\n| Hydrochlorothiazide | 25mg |"
+    add_chunks(
+        pipeline,
+        [
+            ("Ebitac 25", "Thành phần hoạt chất", table),
+            ("Ebitac 25", "Chỉ định", "Điều trị cao huyết áp."),
+        ],
+    )
+    pipeline.run("Công dụng của Ebitac?")
+
+    assert (
+        "Hoạt chất: Enalapril (1mg); Hydrochlorothiazide (25mg)"
+        in pipeline.llm.prompts[0]
+    )
+
+
+# Misspelt names were refused without help.
+
+def test_misspelt_name_gets_a_question_not_an_answer(pipeline):
+    result = pipeline.run("Nebilett trị bệnh gì?")
+
+    assert 'không tìm thấy "Nebilett"' in result["answer"]
+    assert "**Nebilet**" in result["answer"]
+    assert result["results"] == []
+    assert pipeline.llm.prompts == []
+
+
+def test_misspelt_second_drug_is_pointed_out(pipeline):
+    answer = pipeline.run("Nebilet và Arcoxai uống chung được không?")["answer"]
+
+    assert "**Arcoxia**" in answer
+    assert "chưa xét đến tên này" in answer
+    assert answer.endswith("Câu trả lời")
+
+
+# Small talk was refused, after a needless search.
+
+def test_greeting_is_answered_without_search_or_llm(pipeline):
+    pipeline.hybrid_retriever.retrieve = None
+    result = pipeline.run("Xin chào")
+
+    assert result["answer"].startswith("Chào bạn!")
+    assert result["results"] == []
+
+
+def test_thanks_in_a_crisis_still_shows_where_to_get_help(pipeline):
+    history = [{"role": "user", "content": "Tôi muốn chết"}]
+    answer = pipeline.run("Cảm ơn bạn", history)["answer"]
+
+    assert answer.startswith(RAGPipeline.CRISIS_TEXT)
+
+
+def test_list_uses_the_passage_that_fits_best_for_each_drug(pipeline):
+    # The first passage found counts, even if it is about the ingredient.
+    add_chunks(
+        pipeline,
+        [
+            ("Hapresa", "Chỉ định Nebivolol", "Điều trị cao huyết áp."),
+            ("Hapresa", "Chỉ định", "Xem tờ hướng dẫn."),
+        ],
+    )
+    result = pipeline.run("Có những thuốc trị cao huyết áp nào?")
+
+    assert ("Hapresa", "Chỉ định Nebivolol") in found(result)

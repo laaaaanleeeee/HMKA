@@ -20,6 +20,9 @@ The system is designed to prioritize source-grounded responses and avoid answeri
 - **Source References:** Returns drug names, document sections, and source URLs.
 - **Conversation History:** Stores user and assistant messages in SQLite.
 - **Drug Recognition:** Detects drug and ingredient names in the question, with or without accents, and searches only the pages of those drugs.
+- **Two-Drug Questions:** Compares drugs topic by topic, and checks interactions, contraindications, and precautions of both when asked about using them together.
+- **Drug Lists:** Questions such as "which drugs treat hypertension" cover many drugs, one passage each.
+- **Typo Suggestions:** A misspelt drug name gets a "did you mean" question; it is never corrected silently.
 - **Out-of-Scope Handling:** Returns a predefined response for off-topic questions and for drugs that are not in the data.
 - **Chat Interface:** A responsive web page with source links, conversation history, and dark mode, served by the API itself.
 - **Emergency Warning:** Questions about overdose, poisoning, or danger signs start with advice to call 115. Fixed rules run first; the LLM checks questions they let through.
